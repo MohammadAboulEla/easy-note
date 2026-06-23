@@ -305,12 +305,25 @@
   box-shadow: 0 6px 16px -8px rgba(0,0,0,.35); white-space: nowrap;
 }
 .bubble::after {
-  content: ""; position: absolute; bottom: -6px; left: 50%; margin-left: -6px;
+  content: ""; position: absolute; bottom: -6px;
+  /* Track the click x-position; falls back to bubble center when --arrow-x
+     is unset (e.g. fixed mode, where the bubble is centered on the editor). */
+  left: var(--arrow-x, 50%); margin-left: -6px;
   width: 12px; height: 12px; background: var(--ai-bubble-bg); transform: rotate(45deg);
   /* Rotated 45°, the right + bottom CSS edges become the two outward-facing
      faces of the tip — border only those so it matches the bubble's outline. */
   border-right: 1px solid color-mix(in oklch, var(--ai-bubble-ink) 16%, transparent);
   border-bottom: 1px solid color-mix(in oklch, var(--ai-bubble-ink) 16%, transparent);
+}
+/* Fixed mode pins the bubble to the bottom of the editor, so the arrow
+   should point UP toward the content instead of down off-screen. The
+   outward-facing edges of the rotated square flip from right/bottom to
+   left/top. */
+.ai-layer[data-fixed="true"] .bubble::after {
+  top: -6px; bottom: auto;
+  border-right: 0; border-bottom: 0;
+  border-left: 1px solid color-mix(in oklch, var(--ai-bubble-ink) 16%, transparent);
+  border-top: 1px solid color-mix(in oklch, var(--ai-bubble-ink) 16%, transparent);
 }
 .ai-dot {
   width: 16px; height: 16px; border-radius: 50%; background: var(--accent);

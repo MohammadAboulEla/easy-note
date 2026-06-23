@@ -11,6 +11,7 @@ export interface AiState {
   phase: AiPhase;
   x: number;
   y: number;
+  arrowX: number;          // click x relative to the bubble's left edge (for arrow tracking)
   placement: 'below' | 'above'; // which side of the click the popup opens on
   sel: { start: number; end: number; text: string };
   prompt: string;
@@ -53,13 +54,21 @@ export function AiOverlay(props: Props) {
   // the standard quick buttons / chips.
   const primary = commands[0];
 
+  // Fixed mode pins to bottom-center; otherwise anchor at the click point and
+  // expose the click's x-offset so the arrow can track the selection.
+  // `as any` is needed because React.CSSProperties doesn't allow custom
+  // properties like '--arrow-x' in its type definition.
+  const layerStyle: React.CSSProperties = fixed
+    ? { left: '50%', top: 'auto', bottom: 14 }
+    : ({ left: state.x, top: state.y, '--arrow-x': `${state.arrowX}px` } as any);
+
   return (
     <div
       className="ai-layer"
       data-phase={state.phase}
       data-fixed={fixed ? 'true' : undefined}
       data-above={state.placement === 'above' ? 'true' : undefined}
-      style={fixed ? { left: '50%', top: 'auto', bottom: 14 } : { left: state.x, top: state.y }}
+      style={layerStyle}
     >
       {state.phase === 'bubble' ? (
         <div className="bubble">

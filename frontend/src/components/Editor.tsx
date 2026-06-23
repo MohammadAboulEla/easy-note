@@ -32,7 +32,7 @@ const PRESET_ACTIONS = new Set(['improve', 'shorten', 'grammar', 'formal', 'summ
 type ViewMode = 'edit' | 'split' | 'preview';
 
 const IDLE_AI: AiState = {
-  phase: 'idle', x: 0, y: 0, placement: 'below',
+  phase: 'idle', x: 0, y: 0, arrowX: 0, placement: 'below',
   sel: { start: 0, end: 0, text: '' }, prompt: '', result: '', error: '',
 };
 
@@ -215,10 +215,14 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
     }
     // The bubble keeps its original "lift above the click" placement —
     // the upward overflow fix is for the taller popups, not the bubble.
+    const bubbleX = clamp(e.clientX - r.left, 130, r.width - 130);
     setAi({
       ...IDLE_AI, phase: 'bubble',
-      x: clamp(e.clientX - r.left, 130, r.width - 130),
+      x: bubbleX,
       y: clamp(clickY, 56, r.height - 20),
+      // Arrow tracks the click x relative to the bubble's left edge so it
+      // points at the selection even when the bubble is clamped horizontally.
+      arrowX: clamp(e.clientX - r.left - bubbleX + 130, 12, 248),
       sel: { start, end, text },
     });
   }
