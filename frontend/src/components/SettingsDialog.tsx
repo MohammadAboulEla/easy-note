@@ -238,6 +238,16 @@ export function SettingsDialog({ api, onClose }: { api: SettingsApi; onClose: ()
                   onClick={() => patchAi({ preserveMarkdown: !ai.preserveMarkdown })} />
               </div>
 
+              <div className="row-between">
+                <div>
+                  <div className="lbl">Fixed overlay position</div>
+                  <div className="sub">Pin the AI bubble to the bottom of the editor instead of the selection</div>
+                </div>
+                <button className={`toggle${ai.aiOverlayFixed ? '' : ' off'}`}
+                  aria-pressed={ai.aiOverlayFixed}
+                  onClick={() => patchAi({ aiOverlayFixed: !ai.aiOverlayFixed })} />
+              </div>
+
               <div className="fieldset">
                 <div className="legend">Custom commands</div>
                 <div className="desc">These appear as one-click chips in the “Tweak with AI” overlay. The selected text is what gets rewritten.</div>

@@ -174,6 +174,13 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
     const start = ta.selectionStart, end = ta.selectionEnd;
     if (end <= start) return; // no selection
     const text = body.slice(start, end);
+    // When the user has pinned the overlay in Settings, the bubble ignores
+    // the click point and AiOverlay centers itself on the bottom edge.
+    if (behavior.aiOverlayFixed) {
+      setAi({ ...IDLE_AI, phase: 'bubble', x: 0, y: 0,
+              sel: { start, end, text } });
+      return;
+    }
     const r = area.getBoundingClientRect();
     setAi({
       ...IDLE_AI, phase: 'bubble',
@@ -417,6 +424,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
             <AiOverlay
               state={ai}
               commands={behavior.commands}
+              fixed={behavior.aiOverlayFixed}
               onQuick={action => runTweak(action)}
               onAsk={() => setAi(s => ({ ...s, phase: 'prompt' }))}
               onPromptChange={v => setAi(s => ({ ...s, prompt: v }))}

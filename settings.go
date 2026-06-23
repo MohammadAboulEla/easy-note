@@ -48,7 +48,10 @@ type AiBehavior struct {
 	Verbosity        string      `json:"verbosity"`
 	Temperature      float64     `json:"temperature"`
 	PreserveMarkdown bool        `json:"preserveMarkdown"`
-	Commands         []AiCommand `json:"commands"`
+	// AiOverlayFixed pins the AI bubble to the bottom-center of the editor
+	// area instead of anchoring to the selected text.
+	AiOverlayFixed bool        `json:"aiOverlayFixed"`
+	Commands       []AiCommand `json:"commands"`
 }
 
 // Settings is the full persisted preference set.
@@ -92,6 +95,7 @@ func defaultSettings() Settings {
 			Verbosity:        "balanced",
 			Temperature:      0.4,
 			PreserveMarkdown: true,
+			AiOverlayFixed:   false,
 			Commands: []AiCommand{
 				{ID: "improve", Label: "Improve writing", Instruction: "improve"},
 				{ID: "summarize", Label: "Summarize", Instruction: "summarize"},

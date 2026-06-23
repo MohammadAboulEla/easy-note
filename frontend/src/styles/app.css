@@ -285,6 +285,12 @@
 .ai-layer[data-phase="loading"],
 .ai-layer[data-phase="diff"],
 .ai-layer[data-phase="error"] { transform: translate(-50%, 12px); }
+/* Pinned mode: anchor the overlay to the bottom-center of the editor area
+   instead of the click point. The Editor sets data-fixed="true" and passes
+   inline `left:50%` + `bottom:14px`; we just kill the per-phase vertical
+   shift so the bubble and popups all sit on the same line. */
+.ai-layer[data-fixed="true"] { transform: translateX(-50%); }
+.ai-layer[data-fixed="true"][data-phase="bubble"] { transform: translate(-50%, 0); }
 
 .bubble {
   display: flex; gap: 3px; align-items: center; padding: 6px;

@@ -20,6 +20,7 @@ export interface AiState {
 interface Props {
   state: AiState;
   commands: AiCommand[];
+  fixed: boolean;
   onQuick: (action: string) => void;
   onAsk: () => void;
   onPromptChange: (v: string) => void;
@@ -33,7 +34,7 @@ interface Props {
 }
 
 export function AiOverlay(props: Props) {
-  const { state, commands } = props;
+  const { state, commands, fixed } = props;
 
   // While the request is in flight, Esc cancels it.
   const loading = state.phase === 'loading';
@@ -52,7 +53,12 @@ export function AiOverlay(props: Props) {
   const primary = commands[0];
 
   return (
-    <div className="ai-layer" data-phase={state.phase} style={{ left: state.x, top: state.y }}>
+    <div
+      className="ai-layer"
+      data-phase={state.phase}
+      data-fixed={fixed ? 'true' : undefined}
+      style={fixed ? { left: '50%', top: 'auto', bottom: 14 } : { left: state.x, top: state.y }}
+    >
       {state.phase === 'bubble' ? (
         <div className="bubble">
           <span className="ai-dot">✦</span>

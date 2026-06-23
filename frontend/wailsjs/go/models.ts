@@ -23,6 +23,7 @@ export namespace main {
 	    verbosity: string;
 	    temperature: number;
 	    preserveMarkdown: boolean;
+	    aiOverlayFixed: boolean;
 	    commands: AiCommand[];
 	
 	    static createFrom(source: any = {}) {
@@ -37,6 +38,7 @@ export namespace main {
 	        this.verbosity = source["verbosity"];
 	        this.temperature = source["temperature"];
 	        this.preserveMarkdown = source["preserveMarkdown"];
+	        this.aiOverlayFixed = source["aiOverlayFixed"];
 	        this.commands = this.convertValues(source["commands"], AiCommand);
 	    }
 	

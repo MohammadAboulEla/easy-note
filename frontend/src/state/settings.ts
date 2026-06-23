@@ -39,6 +39,7 @@ export interface AiBehavior {
   verbosity: string;         // concise | balanced | detailed
   temperature: number;       // 0–1 creativity
   preserveMarkdown: boolean; // keep markdown structure of the selection
+  aiOverlayFixed: boolean;   // pin the overlay to the bottom-center of the editor
   commands: AiCommand[];     // custom reusable actions → overlay chips
 }
 
@@ -61,6 +62,7 @@ export const DEFAULT_AI_BEHAVIOR: AiBehavior = {
   verbosity: 'balanced',
   temperature: 0.4,
   preserveMarkdown: true,
+  aiOverlayFixed: false,
   commands: [
     { id: 'improve', label: 'Improve writing', instruction: 'improve' },
     { id: 'summarize', label: 'Summarize', instruction: 'summarize' },
