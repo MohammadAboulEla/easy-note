@@ -50,8 +50,11 @@ type AiBehavior struct {
 	PreserveMarkdown bool        `json:"preserveMarkdown"`
 	// AiOverlayFixed pins the AI bubble to the bottom-center of the editor
 	// area instead of anchoring to the selected text.
-	AiOverlayFixed bool        `json:"aiOverlayFixed"`
-	Commands       []AiCommand `json:"commands"`
+	AiOverlayFixed bool `json:"aiOverlayFixed"`
+	// AiFlipAbove renders the AI popups above the click point instead of below
+	// (handy when selecting near the bottom of the editor).
+	AiFlipAbove bool        `json:"aiFlipAbove"`
+	Commands    []AiCommand `json:"commands"`
 }
 
 // Settings is the full persisted preference set.
@@ -96,6 +99,7 @@ func defaultSettings() Settings {
 			Temperature:      0.4,
 			PreserveMarkdown: true,
 			AiOverlayFixed:   false,
+			AiFlipAbove:      false,
 			Commands: []AiCommand{
 				{ID: "improve", Label: "Improve writing", Instruction: "improve"},
 				{ID: "summarize", Label: "Summarize", Instruction: "summarize"},

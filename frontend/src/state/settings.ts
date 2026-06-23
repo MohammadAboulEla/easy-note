@@ -40,6 +40,7 @@ export interface AiBehavior {
   temperature: number;       // 0–1 creativity
   preserveMarkdown: boolean; // keep markdown structure of the selection
   aiOverlayFixed: boolean;   // pin the overlay to the bottom-center of the editor
+  aiFlipAbove: boolean;      // open the popups above the click (not below)
   commands: AiCommand[];     // custom reusable actions → overlay chips
 }
 
@@ -63,6 +64,7 @@ export const DEFAULT_AI_BEHAVIOR: AiBehavior = {
   temperature: 0.4,
   preserveMarkdown: true,
   aiOverlayFixed: false,
+  aiFlipAbove: false,
   commands: [
     { id: 'improve', label: 'Improve writing', instruction: 'improve' },
     { id: 'summarize', label: 'Summarize', instruction: 'summarize' },

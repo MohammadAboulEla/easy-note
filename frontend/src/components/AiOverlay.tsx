@@ -11,6 +11,7 @@ export interface AiState {
   phase: AiPhase;
   x: number;
   y: number;
+  placement: 'below' | 'above'; // which side of the click the popup opens on
   sel: { start: number; end: number; text: string };
   prompt: string;
   result: string;
@@ -57,6 +58,7 @@ export function AiOverlay(props: Props) {
       className="ai-layer"
       data-phase={state.phase}
       data-fixed={fixed ? 'true' : undefined}
+      data-above={state.placement === 'above' ? 'true' : undefined}
       style={fixed ? { left: '50%', top: 'auto', bottom: 14 } : { left: state.x, top: state.y }}
     >
       {state.phase === 'bubble' ? (

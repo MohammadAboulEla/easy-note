@@ -285,6 +285,12 @@
 .ai-layer[data-phase="loading"],
 .ai-layer[data-phase="diff"],
 .ai-layer[data-phase="error"] { transform: translate(-50%, 12px); }
+/* "Flip above" mode: the popups (Ask / loading / diff / error) render above
+   the click instead of below. Mirrors the bubble's upward translation. */
+.ai-layer[data-above="true"][data-phase="prompt"],
+.ai-layer[data-above="true"][data-phase="loading"],
+.ai-layer[data-above="true"][data-phase="diff"],
+.ai-layer[data-above="true"][data-phase="error"] { transform: translate(-50%, calc(-100% - 12px)); }
 /* Pinned mode: anchor the overlay to the bottom-center of the editor area
    instead of the click point. The Editor sets data-fixed="true" and passes
    inline `left:50%` + `bottom:14px`; we just kill the per-phase vertical

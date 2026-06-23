@@ -32,8 +32,32 @@ const PRESET_ACTIONS = new Set(['improve', 'shorten', 'grammar', 'formal', 'summ
 type ViewMode = 'edit' | 'split' | 'preview';
 
 const IDLE_AI: AiState = {
-  phase: 'idle', x: 0, y: 0, sel: { start: 0, end: 0, text: '' }, prompt: '', result: '', error: '',
+  phase: 'idle', x: 0, y: 0, placement: 'below',
+  sel: { start: 0, end: 0, text: '' }, prompt: '', result: '', error: '',
 };
+
+// Maximum height a popup (Ask prompt, loading, diff, error) can grow to in
+// CSS pixels. Used to reserve space when deciding where to anchor it so it
+// never clips the editor's bottom edge.
+const POP_MAX_H = 240;
+
+// Decide where the click anchor should sit so the popup fits inside the
+// editor area, and which side of the click to render it on.
+function placePopup(
+  areaH: number, clickY: number, flip: boolean,
+): { y: number; placement: 'below' | 'above' } {
+  if (flip) {
+    // Render above the click; clamp the click to a small top inset so the
+    // popup's bottom never leaves the editor area.
+    return { y: Math.max(20, clickY), placement: 'above' };
+  }
+  // Default: render below the click, but pull the anchor upward so
+  // clickY + POP_MAX_H fits inside areaH.
+  return {
+    y: Math.min(clickY, Math.max(20, areaH - POP_MAX_H - 12)),
+    placement: 'below',
+  };
+}
 
 function countWords(text: string): number {
   const t = text.trim();
@@ -82,6 +106,9 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
   const history = useHistory();
   const reqId = useRef(0);          // increments per tweak; identifies the request
   const activeReq = useRef<string>(''); // id of the request currently in flight
+  // Last click anchor (in editor-area coords) so popup-phase transitions
+  // (Ask / loading / diff / error) can re-place themselves.
+  const lastClickY = useRef(0);
 
   const effectiveView = view;
 
@@ -174,26 +201,45 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
     const start = ta.selectionStart, end = ta.selectionEnd;
     if (end <= start) return; // no selection
     const text = body.slice(start, end);
+    const r = area.getBoundingClientRect();
+    const clickY = e.clientY - r.top;
+    // Stash the click y so the popup phase transitions (Ask / loading /
+    // diff / error) can decide where to anchor themselves.
+    lastClickY.current = clickY;
     // When the user has pinned the overlay in Settings, the bubble ignores
     // the click point and AiOverlay centers itself on the bottom edge.
     if (behavior.aiOverlayFixed) {
-      setAi({ ...IDLE_AI, phase: 'bubble', x: 0, y: 0,
-              sel: { start, end, text } });
+      setAi({ ...IDLE_AI, phase: 'bubble',
+              x: 0, y: 0, sel: { start, end, text } });
       return;
     }
-    const r = area.getBoundingClientRect();
+    // The bubble keeps its original "lift above the click" placement —
+    // the upward overflow fix is for the taller popups, not the bubble.
     setAi({
       ...IDLE_AI, phase: 'bubble',
       x: clamp(e.clientX - r.left, 130, r.width - 130),
-      y: clamp(e.clientY - r.top, 56, r.height - 20),
+      y: clamp(clickY, 56, r.height - 20),
       sel: { start, end, text },
     });
+  }
+
+  // Move the overlay's y/placement to a popup-friendly spot, preserving the
+  // rest of the state. Use this whenever we transition from the bubble to a
+  // popup phase (Ask / loading / diff / error) so the taller popup never
+  // overflows the editor area.
+  function placeForPopup(s: AiState, flip: boolean): AiState {
+    if (behavior.aiOverlayFixed) return s; // fixed mode ignores the click
+    const area = areaRef.current;
+    if (!area) return s;
+    const { y, placement } = placePopup(area.getBoundingClientRect().height,
+      lastClickY.current, flip);
+    return { ...s, y, placement };
   }
 
   async function runTweak(action: string, prompt = '') {
     const id = `tweak-${++reqId.current}`;
     activeReq.current = id;
-    setAi(s => ({ ...s, phase: 'loading' }));
+    setAi(s => placeForPopup({ ...s, phase: 'loading' }, behavior.aiFlipAbove));
     try {
       const result = await TweakText({
         id, action, prompt, text: ai.sel.text,
@@ -205,11 +251,14 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
         preserveMarkdown: behavior.preserveMarkdown,
       } as any);
       if (activeReq.current !== id) return; // superseded or canceled
-      setAi(s => ({ ...s, phase: 'diff', result }));
+      setAi(s => placeForPopup({ ...s, phase: 'diff', result }, behavior.aiFlipAbove));
     } catch (err: any) {
       // If the user canceled (cleared the active request), swallow the error.
       if (activeReq.current !== id) return;
-      setAi(s => ({ ...s, phase: 'error', error: String(err?.message ?? err) }));
+      setAi(s => placeForPopup(
+        { ...s, phase: 'error', error: String(err?.message ?? err) },
+        behavior.aiFlipAbove,
+      ));
     }
   }
 
@@ -426,7 +475,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
               commands={behavior.commands}
               fixed={behavior.aiOverlayFixed}
               onQuick={action => runTweak(action)}
-              onAsk={() => setAi(s => ({ ...s, phase: 'prompt' }))}
+              onAsk={() => setAi(s => placeForPopup({ ...s, phase: 'prompt' }, behavior.aiFlipAbove))}
               onPromptChange={v => setAi(s => ({ ...s, prompt: v }))}
               onRunPrompt={() => runTweak('', ai.prompt)}
               onCommand={instruction => runInstruction(instruction)}

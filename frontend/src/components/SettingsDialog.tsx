@@ -248,6 +248,16 @@ export function SettingsDialog({ api, onClose }: { api: SettingsApi; onClose: ()
                   onClick={() => patchAi({ aiOverlayFixed: !ai.aiOverlayFixed })} />
               </div>
 
+              <div className="row-between">
+                <div>
+                  <div className="lbl">Flip overlay above selection</div>
+                  <div className="sub">Open the AI popups above the click point instead of below</div>
+                </div>
+                <button className={`toggle${ai.aiFlipAbove ? '' : ' off'}`}
+                  aria-pressed={ai.aiFlipAbove}
+                  onClick={() => patchAi({ aiFlipAbove: !ai.aiFlipAbove })} />
+              </div>
+
               <div className="fieldset">
                 <div className="legend">Custom commands</div>
                 <div className="desc">These appear as one-click chips in the “Tweak with AI” overlay. The selected text is what gets rewritten.</div>
