@@ -286,6 +286,14 @@
 .md-input::selection { background: color-mix(in oklch, var(--accent) 28%, transparent); color: transparent; }
 .md-input[dir="rtl"], .md-highlight[dir="rtl"] { text-align: right; }
 
+/* Disable ligatures: they make "**" overlap punctuation in RTL text.
+   Apply to BOTH layers so the caret stays aligned with the highlight. */
+.md-input,
+.md-highlight {
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
+}
+
 /* Edit-mode markdown syntax tokens — color (and underline/strikethrough) only;
    never change font metrics so caret stays aligned 1:1 with the textarea. */
 .md-heading   { color: var(--md-heading); }
