@@ -24,6 +24,8 @@
   --fill-2: #dededa;
   --bar: #d4d4cf;        /* placeholder text bars */
   --bar-2: #c5c5bf;
+  --check-bg: #d4d4cf;
+  --check-mark: #16171a;
   --sel: var(--accent-soft);
 
   /* --- reading area (user-configurable; defaults below) --- */
@@ -119,6 +121,8 @@
   --fill-2: #34373e;
   --bar: #3a3d44;
   --bar-2: #4a4e56;
+  --check-bg: #c9cbd0;
+  --check-mark: #16171a;
 
   /* Dark theme: an elevated surface that stands out against the dark reading
      background instead of blending into it. */

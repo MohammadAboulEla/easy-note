@@ -1,4 +1,4 @@
-package main
+package ai
 
 import (
 	"bytes"
@@ -11,19 +11,20 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
+
+	"memo/internal/settings"
 )
 
 // TweakRequest is a request to rewrite a selected piece of text. Either Action
 // (a preset) or Prompt (a custom instruction) drives the rewrite.
 type TweakRequest struct {
-	ID     string `json:"id"`     // client-generated request id (for cancellation)
-	Action string `json:"action"` // improve | shorten | grammar | "" (use Prompt)
+	ID     string `json:"id"`
+	Action string `json:"action"`
 	Prompt string `json:"prompt"`
 	Text   string `json:"text"`
 
-	// Optional behavior knobs from Settings → AI. Empty/zero values fall back to
-	// the built-in defaults so out-of-the-box behavior is unchanged.
 	SystemPrompt     string  `json:"systemPrompt"`
 	Tone             string  `json:"tone"`
 	Language         string  `json:"language"`
@@ -32,7 +33,27 @@ type TweakRequest struct {
 	PreserveMarkdown bool    `json:"preserveMarkdown"`
 }
 
-// --- minimal OpenAI-compatible chat types ---
+// Client handles OpenAI-compatible text tweaks and cancellation.
+type Client struct {
+	mu       sync.Mutex
+	dataDir  string
+	inflight map[string]context.CancelFunc
+}
+
+// NewClient constructs an AI Client whose .env fallback inspects dataDir.
+func NewClient(dataDir string) *Client {
+	return &Client{
+		dataDir:  dataDir,
+		inflight: make(map[string]context.CancelFunc),
+	}
+}
+
+// SetDataDir updates the app data dir searched for .env keys.
+func (c *Client) SetDataDir(dir string) {
+	c.mu.Lock()
+	c.dataDir = dir
+	c.mu.Unlock()
+}
 
 type chatMessage struct {
 	Role    string `json:"role"`
@@ -77,7 +98,6 @@ func actionInstruction(action, prompt string) string {
 
 func trimURL(u string) string { return strings.TrimRight(strings.TrimSpace(u), "/") }
 
-// envFromDotEnv reads `name` from a simple KEY=VALUE .env file at path.
 func envFromDotEnv(path, name string) string {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -94,16 +114,13 @@ func envFromDotEnv(path, name string) string {
 			continue
 		}
 		v = strings.TrimSpace(v)
-		v = strings.Trim(v, `"'`) // strip optional surrounding quotes
+		v = strings.Trim(v, `"'`)
 		return v
 	}
 	return ""
 }
 
-// resolveAPIKey returns the effective API key: either the stored key, or — when
-// UseEnvKey is set — the value of EnvVar from the process environment, a .env in
-// the app data dir, or a .env in the working directory (in that order).
-func (a *App) resolveAPIKey(cfg ApiConfig) (string, error) {
+func (c *Client) resolveAPIKey(cfg settings.ApiConfig) (string, error) {
 	if !cfg.UseEnvKey {
 		if strings.TrimSpace(cfg.APIKey) == "" {
 			return "", errors.New("no API key configured — add one in Settings → API")
@@ -117,8 +134,11 @@ func (a *App) resolveAPIKey(cfg ApiConfig) (string, error) {
 	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
 		return v, nil
 	}
-	if a.dataDir != "" {
-		if v := envFromDotEnv(filepath.Join(a.dataDir, ".env"), name); v != "" {
+	c.mu.Lock()
+	dataDir := c.dataDir
+	c.mu.Unlock()
+	if dataDir != "" {
+		if v := envFromDotEnv(filepath.Join(dataDir, ".env"), name); v != "" {
 			return v, nil
 		}
 	}
@@ -130,8 +150,7 @@ func (a *App) resolveAPIKey(cfg ApiConfig) (string, error) {
 	return "", fmt.Errorf("no key found in environment variable %s or a .env file (app data folder or working directory)", name)
 }
 
-// postChat performs a non-streaming chat completion and returns the message text.
-func postChat(ctx context.Context, cfg ApiConfig, messages []chatMessage, temperature float64) (string, error) {
+func postChat(ctx context.Context, cfg settings.ApiConfig, messages []chatMessage, temperature float64) (string, error) {
 	if strings.TrimSpace(cfg.APIKey) == "" {
 		return "", errors.New("no API key configured — add one in Settings → API")
 	}
@@ -182,8 +201,6 @@ func postChat(ctx context.Context, cfg ApiConfig, messages []chatMessage, temper
 const defaultSystemPrompt = "You are a precise writing assistant embedded in a notes app. " +
 	"Rewrite the user's text per the instruction."
 
-// composeSystem builds the system message from the user's behavior knobs,
-// falling back to the default persona when systemPrompt is empty.
 func composeSystem(req TweakRequest) string {
 	base := strings.TrimSpace(req.SystemPrompt)
 	if base == "" {
@@ -210,18 +227,13 @@ func composeSystem(req TweakRequest) string {
 	return b.String()
 }
 
-// TweakText rewrites the selected text using the saved API configuration.
-// A per-request cancelable context is registered under reqIn.ID so CancelTweak
-// can abort the in-flight HTTP call.
-func (a *App) TweakText(reqIn TweakRequest) (string, error) {
-	a.mu.Lock()
-	cfg := a.settings.API
-	a.mu.Unlock()
-
+// TweakText rewrites the selected text using cfg and registers a cancelable
+// context under reqIn.ID.
+func (c *Client) TweakText(parent context.Context, cfg settings.ApiConfig, reqIn TweakRequest) (string, error) {
 	if strings.TrimSpace(reqIn.Text) == "" {
 		return "", errors.New("no text selected")
 	}
-	key, err := a.resolveAPIKey(cfg)
+	key, err := c.resolveAPIKey(cfg)
 	if err != nil {
 		return "", err
 	}
@@ -229,13 +241,12 @@ func (a *App) TweakText(reqIn TweakRequest) (string, error) {
 
 	temp := reqIn.Temperature
 	if temp <= 0 || temp > 1 {
-		temp = 0.4 // safe default / out-of-range guard
+		temp = 0.4
 	}
 
 	system := composeSystem(reqIn)
 	user := actionInstruction(reqIn.Action, reqIn.Prompt) + "\n\nText:\n" + reqIn.Text
 
-	parent := a.ctx
 	if parent == nil {
 		parent = context.Background()
 	}
@@ -243,13 +254,13 @@ func (a *App) TweakText(reqIn TweakRequest) (string, error) {
 	defer cancel()
 
 	if reqIn.ID != "" {
-		a.mu.Lock()
-		a.inflight[reqIn.ID] = cancel
-		a.mu.Unlock()
+		c.mu.Lock()
+		c.inflight[reqIn.ID] = cancel
+		c.mu.Unlock()
 		defer func() {
-			a.mu.Lock()
-			delete(a.inflight, reqIn.ID)
-			a.mu.Unlock()
+			c.mu.Lock()
+			delete(c.inflight, reqIn.ID)
+			c.mu.Unlock()
 		}()
 	}
 
@@ -259,32 +270,31 @@ func (a *App) TweakText(reqIn TweakRequest) (string, error) {
 	}, temp)
 }
 
-// CancelTweak aborts an in-flight TweakText identified by id (no-op if unknown).
-func (a *App) CancelTweak(id string) {
-	a.mu.Lock()
-	cancel := a.inflight[id]
-	a.mu.Unlock()
+// CancelTweak aborts an in-flight TweakText identified by id.
+func (c *Client) CancelTweak(id string) {
+	c.mu.Lock()
+	cancel := c.inflight[id]
+	c.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
 }
 
-// TestConnection validates the given (possibly unsaved) config with a tiny call.
-func (a *App) TestConnection(cfg ApiConfig) (string, error) {
-	key, err := a.resolveAPIKey(cfg)
+// TestConnection validates cfg with a minimal completion request.
+func (c *Client) TestConnection(parent context.Context, cfg settings.ApiConfig) (string, error) {
+	key, err := c.resolveAPIKey(cfg)
 	if err != nil {
 		return "", err
 	}
 	cfg.APIKey = key
 
-	ctx := a.ctx
-	if ctx == nil {
-		ctx = context.Background()
+	if parent == nil {
+		parent = context.Background()
 	}
-	tctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 
-	_, err = postChat(tctx, cfg, []chatMessage{
+	_, err = postChat(ctx, cfg, []chatMessage{
 		{Role: "user", Content: "Reply with the single word: ok"},
 	}, 0.4)
 	if err != nil {

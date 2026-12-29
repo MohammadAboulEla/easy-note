@@ -55,6 +55,8 @@ export interface Settings {
   theme: ThemeChoice;
   dir: Dir;
   layout: LayoutMode;
+  vaultPath: string;
+  recentFiles: string[];
   appearance: Appearance;
   api: ApiConfig;
   ai: AiBehavior;
@@ -154,6 +156,8 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: 'dark',          // per design: default dark
   dir: 'ltr',
   layout: 'classic',
+  vaultPath: '',
+  recentFiles: [],
   appearance: {
     accent: '#e0613a',    // per design: default orange
     pageBg: '',           // '' = follow theme (--paper); a hex picks a fixed tint

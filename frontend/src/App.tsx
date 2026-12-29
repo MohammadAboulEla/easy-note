@@ -1,15 +1,20 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ConfirmQuit } from '../wailsjs/go/main/App';
+import { EventsOn, Quit } from '../wailsjs/runtime/runtime';
 import { useSettings } from './state/useSettings';
-import { useWorkspace } from './state/useWorkspace';
+import { Note, VaultDir, isDocDirty, useWorkspace } from './state/useWorkspace';
 import { TitleBar } from './components/TitleBar';
 import { MenuBar } from './components/MenuBar';
-import { StatusBar, EditorStats } from './components/StatusBar';
+import { EditorStats, SaveStatus, StatusBar } from './components/StatusBar';
 import { Sidebar } from './components/Sidebar';
 import { RailList } from './components/RailList';
 import { Editor, EditorHandle } from './components/Editor';
 import { SettingsDialog } from './components/SettingsDialog';
 import { AboutDialog } from './components/AboutDialog';
 import { GuideDialog } from './components/GuideDialog';
+import { ChoiceDialog } from './components/ChoiceDialog';
+import { AddToVaultDialog } from './components/AddToVaultDialog';
+import { VaultPickerDialog } from './components/VaultPickerDialog';
 
 const ZERO_STATS: EditorStats = { words: 0, ln: 1, col: 1 };
 
@@ -18,51 +23,125 @@ function App() {
   const settingsApi = useSettings();
   const { settings } = settingsApi;
   const ws = useWorkspace();
+  const wsRef = useRef(ws);
+  wsRef.current = ws;
   const editorRef = useRef<EditorHandle>(null);
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
   const [modal, setModal] = useState<'settings' | 'about' | 'guide' | 'needFolder' | null>(null);
   const [stats, setStats] = useState<EditorStats>(ZERO_STATS);
+  const [quitQueue, setQuitQueue] = useState<Note[]>([]);
+  const [quitError, setQuitError] = useState<string | null>(null);
+  const [addToVaultTarget, setAddToVaultTarget] = useState<Note | null>(null);
+  const [vaultDirs, setVaultDirs] = useState<VaultDir[]>([]);
+  const closingRef = useRef(false);
 
-  // Obsidian-style: a note always lives in a real folder, so it has a known
-  // location on disk. If no folder exists yet, prompt the user to create/open
-  // one instead of silently creating an in-app (workspace.json) note. A folderId
-  // is passed straight through (the "+" on an existing folder).
-  const newNote = (folderId?: string) => {
-    // No real folder targeted (undefined or "" = Unfiled) and none exist yet →
-    // prompt to create/open one rather than make an invisible workspace.json note.
-    if (!folderId && ws.folders.length === 0) {
+  // Every note lives as a real .md file inside a vault folder on disk. If no
+  // vault exists yet, prompt the user to create or open one first.
+  const newNote = useCallback((folderId?: string) => {
+    if (!folderId && wsRef.current.folders.length === 0) {
       setModal('needFolder');
       return;
     }
-    ws.newNote(folderId);
-  };
+    void wsRef.current.newNote(folderId);
+  }, []);
   // The sidebars create notes via api.newNote; route them through the guard too.
   const guardedWs = { ...ws, newNote: async (folderId?: string) => { newNote(folderId); } };
+
+  const openAddToVault = useCallback((note: Note) => {
+    if (!wsRef.current.isQuickOpen(note)) return;
+    if (!wsRef.current.vaultPath) {
+      setModal('needFolder');
+      return;
+    }
+    void Promise.all([
+      wsRef.current.ensureLoaded(note.id),
+      wsRef.current.listVaultDirs(),
+    ]).then(([, dirs]) => {
+      setVaultDirs(dirs);
+      setAddToVaultTarget(note);
+    });
+  }, []);
+
+  // Handle app close intercepted by Go's OnBeforeClose: save all dirty vault
+  // files, then prompt for any dirty quick-open files before ConfirmQuit().
+  useEffect(() => {
+    return EventsOn('app:before-close', () => {
+      if (closingRef.current) return;
+      closingRef.current = true;
+      void (async () => {
+        const results = await wsRef.current.saveAllVault();
+        const failed = results.find(r => r.status === 'conflict' || r.status === 'error');
+        if (failed) {
+          closingRef.current = false;
+          if (failed.status === 'error') {
+            setQuitError(`Could not save before closing: ${failed.message}`);
+          }
+          return;
+        }
+        const dirtyQuick = wsRef.current.dirtyQuickOpenNotes();
+        if (dirtyQuick.length === 0) {
+          await ConfirmQuit();
+          return;
+        }
+        setQuitQueue(dirtyQuick);
+      })();
+    });
+  }, []);
+
+  const cancelQuit = useCallback(() => {
+    setQuitQueue([]);
+    closingRef.current = false;
+  }, []);
+
+  const advanceQuitQueue = useCallback((rest: Note[]) => {
+    if (rest.length === 0) {
+      setQuitQueue([]);
+      void ConfirmQuit();
+    } else {
+      setQuitQueue(rest);
+    }
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey)) return;
-      if (e.key === 's') { e.preventDefault(); ws.flush(); }
+      if (e.key === 's') { e.preventDefault(); void wsRef.current.saveActive(); }
       else if (e.key === 'n') { e.preventDefault(); newNote(); }
-      else if (e.key === 'o') { e.preventDefault(); ws.openFile(); }
+      else if (e.key === 'o') { e.preventDefault(); void wsRef.current.openFile(); }
+      else if (e.key === 'q') { e.preventDefault(); Quit(); }
       else if (e.key === '\\') { e.preventDefault(); setSidebarCollapsed(c => !c); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [ws]);
+  }, [newNote]);
 
   const active = ws.activeNote;
+  const activeDoc = ws.activeDoc;
+  const activeDirty = isDocDirty(activeDoc ?? undefined);
+  const canAddActiveToVault = Boolean(active && ws.isQuickOpen(active));
+  const saveStatus: SaveStatus | undefined = !active || !activeDoc
+    ? undefined
+    : activeDoc.saving
+      ? 'saving'
+      : activeDoc.error
+        ? 'error'
+        : activeDirty
+          ? 'unsaved'
+          : 'saved';
+
   const layout = settings.layout;
   const focusMode = layout === 'focus';
   const mode = focusMode ? 'Focus mode' : 'Markdown';
 
-  const editorPane = active ? (
+  const editorPane = active && activeDoc?.loaded ? (
     <Editor
       ref={editorRef}
       noteId={active.id}
+      docKey={`${activeDoc.sessionId}:${activeDoc.version}`}
       isNew={ws.freshNoteId === active.id}
       body={active.body}
+      defaultDir={settings.dir}
       onChange={b => ws.setBody(active.id, b)}
       onStats={setStats}
       focus={focusMode}
@@ -71,17 +150,20 @@ function App() {
   ) : (
     <div className="editor">
       <div className="editor-empty">
-        {!ws.loaded ? 'Loading…'
+        {!ws.loaded || (active && !activeDoc?.loaded) ? 'Loading…'
           : ws.folders.length === 0
-            ? 'No folder yet. Create or open a folder to start adding notes.'
+            ? 'No vault yet. Create or open a vault folder to start adding notes.'
             : 'No note selected. Create one with “New Note”.'}
       </div>
     </div>
   );
 
+  const quitCurrent = quitQueue[0] ?? null;
+  const atvDoc = addToVaultTarget ? ws.docs[addToVaultTarget.id] : undefined;
+
   return (
     <div className={`app${focusMode ? ' focus' : ''}`}>
-      <TitleBar title={active ? `EasyNote — ${active.title}.md` : 'EasyNote'} />
+      <TitleBar title={active ? `EasyNote — ${active.title}.md` : 'EasyNote'} dirty={activeDirty} />
 
       {focusMode ? null : (
         <MenuBar
@@ -90,7 +172,12 @@ function App() {
           onNewFolder={() => ws.newFolder()}
           onOpenFolder={() => ws.openFolder()}
           onOpenFile={() => ws.openFile()}
-          onSave={() => ws.flush()}
+          recentFiles={ws.recentFiles}
+          onOpenRecent={p => void ws.openFilePath(p)}
+          onClearRecent={() => void ws.clearRecentFiles()}
+          canAddToVault={canAddActiveToVault}
+          onAddToVault={() => { if (active) openAddToVault(active); }}
+          onSave={() => void ws.saveActive()}
           onToggleSidebar={() => setSidebarCollapsed(c => !c)}
           onSettings={() => setModal('settings')}
           onAbout={() => setModal('about')}
@@ -113,6 +200,7 @@ function App() {
               api={guardedWs}
               collapsed={sidebarCollapsed}
               onToggleCollapse={() => setSidebarCollapsed(c => !c)}
+              onAddToVault={openAddToVault}
             />
             {editorPane}
           </>
@@ -123,37 +211,159 @@ function App() {
               collapsed={sidebarCollapsed}
               onExpand={() => setSidebarCollapsed(false)}
               onCollapse={() => setSidebarCollapsed(true)}
+              onAddToVault={openAddToVault}
             />
             {editorPane}
           </>
         )}
       </div>
 
-      <StatusBar mode={mode} stats={active ? stats : ZERO_STATS} dir={settings.dir} saved={!ws.saving} />
+      <StatusBar
+        mode={mode}
+        stats={active ? stats : ZERO_STATS}
+        dir={settings.dir}
+        saveStatus={saveStatus}
+        saveError={activeDoc?.error}
+      />
 
       {modal === 'settings' ? <SettingsDialog api={settingsApi} onClose={() => setModal(null)} /> : null}
       {modal === 'about' ? <AboutDialog onClose={() => setModal(null)} /> : null}
       {modal === 'guide' ? <GuideDialog onClose={() => setModal(null)} /> : null}
       {modal === 'needFolder' ? (
         <div className="modal-scrim" onMouseDown={() => setModal(null)}>
-          <div className="dlg confirm-dlg" role="dialog" aria-modal="true" aria-label="Create a folder first"
+          <div className="dlg confirm-dlg" role="dialog" aria-modal="true" aria-label="Open a vault first"
             onMouseDown={e => e.stopPropagation()}>
             <div className="dlg-head">
-              <h3>Create a folder first</h3>
+              <h3>Open a vault first</h3>
               <button className="x" aria-label="Close" onClick={() => setModal(null)}>✕</button>
             </div>
             <div className="confirm-body">
-              <p>EasyNote keeps every note as a real <code>.md</code> file inside a folder on
-                your disk, so you always know where it lives. Create a new folder or open an
-                existing one, then add your note there.</p>
+              <p>EasyNote stores your notes as real <code>.md</code> files inside a Vault folder on
+                your disk. Create a new vault folder or open an existing one to continue.</p>
             </div>
             <div className="dlg-foot">
               <button className="ghost" onClick={() => setModal(null)}>Cancel</button>
-              <button className="ghost" onClick={() => { setModal(null); ws.openFolder(); }}>Open Folder…</button>
-              <button className="solid" autoFocus onClick={() => { setModal(null); ws.newFolder(); }}>New Folder</button>
+              <div className="dlg-foot-end">
+                <button className="ghost" onClick={() => { setModal(null); void ws.openFolder(); }}>Open Vault…</button>
+                <button className="solid" autoFocus onClick={() => { setModal(null); void ws.newFolder(); }}>New Vault</button>
+              </div>
             </div>
           </div>
         </div>
+      ) : null}
+
+      {ws.vaultCandidates.length > 1 ? (
+        <VaultPickerDialog
+          candidates={ws.vaultCandidates}
+          onSelect={dir => ws.selectVault(dir)}
+        />
+      ) : null}
+
+      {addToVaultTarget ? (
+        <AddToVaultDialog
+          note={addToVaultTarget}
+          draft={atvDoc?.draft ?? addToVaultTarget.body}
+          dirty={isDocDirty(atvDoc)}
+          vaultDirs={vaultDirs}
+          onConfirm={async (destDir, move) => {
+            const target = addToVaultTarget;
+            const wasActive = ws.activeId === target.id;
+            await ws.addToVault(target.id, destDir, move);
+            setAddToVaultTarget(null);
+            if (wasActive) {
+              // Restore focus to the textarea at the preserved cursor position.
+              window.requestAnimationFrame(() => editorRef.current?.focus());
+            }
+          }}
+          onClose={() => setAddToVaultTarget(null)}
+        />
+      ) : null}
+
+      {ws.conflict ? (
+        <ChoiceDialog
+          title="File changed on disk"
+          message={`“${ws.conflict.title}.md” was modified outside EasyNote. Reload the disk version, or overwrite it with your changes?`}
+          onCancel={ws.clearConflict}
+          actions={[
+            {
+              label: 'Reload',
+              variant: 'ghost',
+              onClick: () => {
+                const target = ws.conflict;
+                if (target) void ws.reloadNote(target.id);
+              },
+            },
+            {
+              label: 'Overwrite',
+              variant: 'danger',
+              autoFocus: true,
+              onClick: () => {
+                const target = ws.conflict;
+                if (!target) return;
+                ws.clearConflict();
+                void ws.saveNote(target.id, { force: true });
+              },
+            },
+          ]}
+        />
+      ) : null}
+
+      {quitCurrent ? (
+        <ChoiceDialog
+          title="Unsaved changes"
+          message={`Save changes to “${quitCurrent.title || 'Untitled'}.md” before closing?${quitQueue.length > 1 ? ` (${quitQueue.length} files remaining)` : ''}`}
+          onCancel={cancelQuit}
+          actions={[
+            {
+              label: 'Discard',
+              variant: 'danger',
+              onClick: () => advanceQuitQueue(quitQueue.slice(1)),
+            },
+            {
+              label: 'Save',
+              variant: 'solid',
+              autoFocus: true,
+              onClick: () => {
+                const target = quitCurrent;
+                const rest = quitQueue.slice(1);
+                void ws.saveNote(target.id).then(outcome => {
+                  if (outcome.status === 'conflict' || outcome.status === 'error') {
+                    setQuitQueue([]);
+                    closingRef.current = false;
+                    if (outcome.status === 'error') {
+                      setQuitError(`Could not save “${target.title || 'Untitled'}.md”: ${outcome.message}`);
+                    }
+                    return;
+                  }
+                  advanceQuitQueue(rest);
+                });
+              },
+            },
+          ]}
+        />
+      ) : null}
+
+      {ws.openError || quitError ? (
+        <ChoiceDialog
+          title={ws.openError ? 'Could not open file' : 'Save failed'}
+          message={ws.openError ?? quitError ?? ''}
+          cancelLabel=""
+          onCancel={() => {
+            if (ws.openError) ws.clearOpenError();
+            else setQuitError(null);
+          }}
+          actions={[
+            {
+              label: 'OK',
+              variant: 'solid',
+              autoFocus: true,
+              onClick: () => {
+                if (ws.openError) ws.clearOpenError();
+                else setQuitError(null);
+              },
+            },
+          ]}
+        />
       ) : null}
     </div>
   );

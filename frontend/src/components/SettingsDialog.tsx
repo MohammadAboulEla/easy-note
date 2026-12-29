@@ -3,7 +3,7 @@ import { ACCENTS, AI_BUBBLE_BGS, AiCommand, DEFAULT_AI_BEHAVIOR, FontChoice, INK
 import { PROVIDER_PRESETS } from '../state/providers';
 import { SettingsApi } from '../state/useSettings';
 import { TestConnection } from '../../wailsjs/go/main/App';
-import { main } from '../../wailsjs/go/models';
+import { settings as settingsModel } from '../../wailsjs/go/models';
 import { Tooltip } from './Tooltip';
 
 type Tab = 'api' | 'ai' | 'appearance' | 'editor' | 'shortcuts';
@@ -41,7 +41,7 @@ export function SettingsDialog({ api, onClose }: { api: SettingsApi; onClose: ()
   async function runTest() {
     setTest({ status: 'testing', msg: '' });
     try {
-      const msg = await TestConnection(main.ApiConfig.createFrom(settings.api));
+      const msg = await TestConnection(settingsModel.ApiConfig.createFrom(settings.api));
       setTest({ status: 'ok', msg });
     } catch (err: any) {
       setTest({ status: 'err', msg: String(err?.message ?? err) });

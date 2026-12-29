@@ -3,10 +3,17 @@ package main
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"sync"
 
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"memo/internal/ai"
+	"memo/internal/document"
+	"memo/internal/session"
+	"memo/internal/settings"
+	"memo/internal/vault"
 )
 
 type secondInstanceLaunch struct {
@@ -14,13 +21,9 @@ type secondInstanceLaunch struct {
 	wd   string
 }
 
-// Version metadata — the single source of truth for the app version. Update
-// these on each release; the About dialog reads them via AppVersion(), and
-// AppVersion (the marketing string) should be mirrored into wails.json's
-// info.productVersion so the built .exe's file properties match.
 const (
-	appVersion = "1.0.0" // semantic/marketing version shown in About
-	appBuild   = "240"   // build number shown in About
+	appVersion = "1.0.0"
+	appBuild   = "240"
 )
 
 // VersionInfo is returned to the frontend for display (e.g. the About dialog).
@@ -29,81 +32,129 @@ type VersionInfo struct {
 	Build   string `json:"build"`
 }
 
-// AppVersion returns the app version metadata for display in the UI.
-func (a *App) AppVersion() VersionInfo {
-	return VersionInfo{Version: appVersion, Build: appBuild}
-}
-
-// App is the Wails-bound application backend. It owns the on-disk workspace
-// (notes/folders) and user settings, guarded by a mutex.
+// App is the thin Wails-bound backend struct. All business logic lives under
+// internal/{document,vault,session,ai,settings}.
 type App struct {
-	ctx     context.Context
-	mu      sync.Mutex
-	dataDir string
+	ctx context.Context
+	mu  sync.Mutex
 
-	ws       Workspace
-	settings Settings
-	links    links // user-added linked folders/files (persisted in links.json)
-
-	// inflight maps a tweak request ID to its cancel func so CancelTweak can
-	// abort an in-progress AI call. Guarded by mu.
-	inflight map[string]context.CancelFunc
+	dataDir  string
+	docs     *document.Store
+	settings *settings.Store
+	session  *session.Manager
+	vault    *vault.Service
+	watcher  *vault.Watcher
+	ai       *ai.Client
 
 	started        bool
+	allowQuit      bool
 	pendingNoteID  string
 	queuedLaunches []secondInstanceLaunch
 }
 
-// NewApp creates a new App application struct.
+// NewApp creates a new App instance with initialized internal services.
 func NewApp() *App {
-	return &App{inflight: make(map[string]context.CancelFunc)}
+	a := &App{}
+	a.initServices("")
+	return a
 }
 
-// startup is called when the app starts. The context is saved so we can call
-// the runtime methods; on-disk state is loaded here.
+func (a *App) initServices(dataDir string) {
+	a.dataDir = dataDir
+	a.docs = document.NewStore()
+	a.settings = settings.NewStore(dataDir)
+	a.session = session.NewManager()
+	a.vault = vault.NewService(dataDir, a.docs, a.settings, a.session)
+	a.ai = ai.NewClient(dataDir)
+	a.watcher = vault.NewWatcher(a.docs, a.onWatchEvent)
+}
+
+func appDataDir() string {
+	base, err := os.UserConfigDir()
+	if err != nil || base == "" {
+		base, _ = os.UserHomeDir()
+	}
+	dir := filepath.Join(base, "EasyNote")
+	_ = os.MkdirAll(dir, 0o755)
+	return dir
+}
+
+func (a *App) onWatchEvent(ev vault.WatchEvent) {
+	a.mu.Lock()
+	ctx := a.ctx
+	a.mu.Unlock()
+	if ctx == nil {
+		return
+	}
+	switch ev.Kind {
+	case "tree":
+		runtime.EventsEmit(ctx, "vault:tree-changed")
+	case "modified":
+		runtime.EventsEmit(ctx, "vault:file-changed", ev.ID)
+	}
+}
+
+func (a *App) syncWatcher() {
+	if a.watcher == nil || a.settings == nil {
+		return
+	}
+	_ = a.watcher.SetRoot(a.settings.VaultPath())
+}
+
+// startup initializes per-user storage, migrates legacy state, opens CLI files,
+// and starts watching the vault with fsnotify.
 func (a *App) startup(ctx context.Context) {
-	a.ctx = ctx
-	a.dataDir = appDataDir()
-
-	// A truly fresh install has neither persisted notes nor linked roots. Detect
-	// it before loading so we can seed sample content as real files on disk
-	// rather than as invisible workspace.json entries.
-	_, wsErr := os.Stat(a.workspacePath())
-	_, linksErr := os.Stat(a.linksPath())
-	freshInstall := os.IsNotExist(wsErr) && os.IsNotExist(linksErr)
-
-	a.loadWorkspace()
-	a.loadSettings()
-	a.loadLinks()
+	dataDir := appDataDir()
+	_, wsErr := os.Stat(filepath.Join(dataDir, "workspace.json"))
+	_, linksErr := os.Stat(filepath.Join(dataDir, "links.json"))
+	_, settingsErr := os.Stat(filepath.Join(dataDir, "settings.json"))
 
 	a.mu.Lock()
+	a.ctx = ctx
+	a.initServices(dataDir)
+	a.settings.Load()
+	a.vault.LoadLegacyLinks()
+
+	freshInstall := os.IsNotExist(wsErr) && os.IsNotExist(linksErr) && (os.IsNotExist(settingsErr) || a.settings.VaultPath() == "")
 	if freshInstall {
-		_, _ = a.seedVault()
+		_, _ = a.vault.SeedVault()
+	} else {
+		a.vault.MigrateLinksToVault()
+		_ = a.vault.MigrateWorkspace()
 	}
-	if id := a.openExternalFiles(os.Args[1:], ""); id != "" {
+
+	if id := a.vault.OpenExternalFiles(os.Args[1:], ""); id != "" {
 		a.pendingNoteID = id
 	}
 	for _, q := range a.queuedLaunches {
-		if id := a.openExternalFiles(q.args, q.wd); id != "" {
+		if id := a.vault.OpenExternalFiles(q.args, q.wd); id != "" {
 			a.pendingNoteID = id
 		}
 	}
 	a.queuedLaunches = nil
 	a.started = true
 	a.mu.Unlock()
+
+	a.syncWatcher()
 }
 
-// GetInitialNote returns the note id requested via CLI or a queued second
-// instance launch, if any. It is non-destructive so React StrictMode
-// double-mounts in dev mode receive the same id.
-func (a *App) GetInitialNote() string {
+func (a *App) shutdown(_ context.Context) {
+	if a.watcher != nil {
+		a.watcher.Close()
+	}
+}
+
+func (a *App) beforeClose(ctx context.Context) bool {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.pendingNoteID
+	allow := a.allowQuit
+	a.mu.Unlock()
+	if allow {
+		return false
+	}
+	runtime.EventsEmit(ctx, "app:before-close")
+	return true
 }
 
-// onSecondInstanceLaunch handles file paths forwarded by a second instance
-// when the user opens another .md file while EasyNote is already running.
 func (a *App) onSecondInstanceLaunch(data options.SecondInstanceData) {
 	a.mu.Lock()
 	if !a.started {
@@ -114,7 +165,7 @@ func (a *App) onSecondInstanceLaunch(data options.SecondInstanceData) {
 		a.mu.Unlock()
 		return
 	}
-	id := a.openExternalFiles(data.Args, data.WorkingDirectory)
+	id := a.vault.OpenExternalFiles(data.Args, data.WorkingDirectory)
 	if id != "" {
 		a.pendingNoteID = id
 	}
@@ -127,4 +178,181 @@ func (a *App) onSecondInstanceLaunch(data options.SecondInstanceData) {
 			runtime.EventsEmit(ctx, "open-file", id)
 		}
 	}
+}
+
+// ---- Bound Wails API ----
+
+func (a *App) AppVersion() VersionInfo {
+	return VersionInfo{Version: appVersion, Build: appBuild}
+}
+
+func (a *App) GetInitialNote() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.pendingNoteID
+}
+
+func (a *App) ConfirmQuit() {
+	a.mu.Lock()
+	a.allowQuit = true
+	ctx := a.ctx
+	a.mu.Unlock()
+	if ctx != nil {
+		runtime.Quit(ctx)
+	}
+}
+
+// ---- Settings bindings ----
+
+func (a *App) GetSettings() settings.Settings {
+	return a.settings.Get()
+}
+
+func (a *App) SaveSettings(in settings.Settings) settings.Settings {
+	return a.settings.Save(in)
+}
+
+func (a *App) ClearRecentFiles() {
+	a.settings.ClearRecentFiles()
+}
+
+// ---- Vault, document, and session bindings ----
+
+func (a *App) GetWorkspace() vault.Workspace {
+	return a.vault.GetWorkspace()
+}
+
+func (a *App) ReadNote(id string) (vault.Note, error) {
+	return a.vault.ReadNote(id, false)
+}
+
+func (a *App) ReloadNote(id string) (vault.Note, error) {
+	return a.vault.ReadNote(id, true)
+}
+
+func (a *App) CreateNote(folderID, title string) (vault.Note, error) {
+	return a.vault.CreateNote(folderID, title)
+}
+
+func (a *App) UpdateNote(in vault.Note) (vault.Note, error) {
+	return a.vault.UpdateNote(in, false)
+}
+
+func (a *App) ForceUpdateNote(in vault.Note) (vault.Note, error) {
+	return a.vault.UpdateNote(in, true)
+}
+
+func (a *App) RenameNote(id, newTitle string) (vault.Note, error) {
+	return a.vault.RenameNote(id, newTitle)
+}
+
+func (a *App) MoveNote(noteID, targetFolderID string) (vault.Note, error) {
+	return a.vault.MoveNote(noteID, targetFolderID)
+}
+
+func (a *App) DeleteNote(id string) error {
+	return a.vault.DeleteNote(id)
+}
+
+func (a *App) CreateSubfolder(parentFolderID, name string) (vault.Folder, error) {
+	return a.vault.CreateSubfolder(parentFolderID, name)
+}
+
+func (a *App) OpenFolder() (string, error) {
+	dir, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "Open vault folder",
+	})
+	if err != nil || dir == "" {
+		return "", err
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		abs = dir
+	}
+	a.vault.SetVault(abs)
+	a.syncWatcher()
+	return abs, nil
+}
+
+func (a *App) NewFolderOnDisk(name string) (string, error) {
+	parent, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "Choose where to create the vault folder",
+	})
+	if err != nil || parent == "" {
+		return "", err
+	}
+	base := document.SanitizeFilename(name)
+	if base == "" {
+		base = "EasyNote"
+	}
+	dir := document.UniqueDirPath(parent, base)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		abs = dir
+	}
+	a.vault.SetVault(abs)
+	a.syncWatcher()
+	return vault.FolderID(abs), nil
+}
+
+func (a *App) OpenFile() (string, error) {
+	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "Open a markdown file",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "Markdown (*.md;*.markdown)", Pattern: "*.md;*.markdown;*.mdown;*.mkd"},
+			{DisplayName: "All files (*.*)", Pattern: "*.*"},
+		},
+	})
+	if err != nil || path == "" {
+		return "", err
+	}
+	return a.vault.OpenFile(path, "")
+}
+
+func (a *App) OpenFilePath(path string) (string, error) {
+	return a.vault.OpenFilePath(path)
+}
+
+func (a *App) CloseLink(id string) error {
+	err := a.vault.CloseLink(id)
+	a.syncWatcher()
+	return err
+}
+
+func (a *App) GetVaultCandidates() []string {
+	return a.vault.GetVaultCandidates()
+}
+
+func (a *App) SelectVault(dir string) error {
+	if err := a.vault.SelectVault(dir); err != nil {
+		return err
+	}
+	a.syncWatcher()
+	return nil
+}
+
+func (a *App) ListVaultDirs() ([]vault.VaultDir, error) {
+	return a.vault.ListVaultDirs()
+}
+
+func (a *App) AddToVault(req vault.AddToVaultRequest) (vault.Note, error) {
+	return a.vault.AddToVault(req)
+}
+
+// ---- AI bindings ----
+
+func (a *App) TweakText(req ai.TweakRequest) (string, error) {
+	cfg := a.settings.Get().API
+	return a.ai.TweakText(a.ctx, cfg, req)
+}
+
+func (a *App) CancelTweak(id string) {
+	a.ai.CancelTweak(id)
+}
+
+func (a *App) TestConnection(cfg settings.ApiConfig) (string, error) {
+	return a.ai.TestConnection(a.ctx, cfg)
 }

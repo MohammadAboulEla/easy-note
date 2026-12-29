@@ -8,6 +8,11 @@ export interface MenuBarProps {
   onNewFolder?: () => void;
   onOpenFolder?: () => void;
   onOpenFile?: () => void;
+  recentFiles?: string[];
+  onOpenRecent?: (path: string) => void;
+  onClearRecent?: () => void;
+  canAddToVault?: boolean;
+  onAddToVault?: () => void;
   onSave?: () => void;
   onToggleSidebar?: () => void;
   onSettings?: () => void;
@@ -84,14 +89,30 @@ export function MenuBar(props: MenuBarProps) {
     </div>
   );
 
+  const recent = props.recentFiles ?? [];
+  const fileLabel = (p: string) => p.split(/[\\/]/).pop() || p;
+
   return (
     <div className="menubar" ref={barRef}>
       {menu('file', 'File', <>
         <Item label="New Note" accel="Ctrl+N" onClick={run(props.onNewNote)} />
-        <Item label="New Folder" onClick={run(props.onNewFolder)} />
+        <Item label="New Vault…" onClick={run(props.onNewFolder)} />
         <Sep />
-        <Item label="Open Folder…" onClick={run(props.onOpenFolder)} />
+        <Item label="Open Vault…" onClick={run(props.onOpenFolder)} />
         <Item label="Open File…" accel="Ctrl+O" onClick={run(props.onOpenFile)} />
+        {props.canAddToVault ? (
+          <Item label="Add to Vault…" onClick={run(props.onAddToVault)} />
+        ) : null}
+        {recent.length > 0 ? (
+          <>
+            <Sep />
+            <GroupLabel>Recent Files</GroupLabel>
+            {recent.slice(0, 5).map(p => (
+              <Item key={p} label={fileLabel(p)} onClick={run(() => props.onOpenRecent?.(p))} />
+            ))}
+            <Item label="Clear Recent" onClick={run(props.onClearRecent)} />
+          </>
+        ) : null}
         <Sep />
         <Item label="Save" accel="Ctrl+S" onClick={run(props.onSave)} />
         <Sep />

@@ -1,66 +1,142 @@
-// Workspace hook: loads the note tree from Go, holds it in state, and exposes
-// CRUD + a debounced autosave. The Go side remains the source of truth on disk.
-import { useCallback, useEffect, useRef, useState } from 'react';
+// Workspace hook: loads the vault tree and session quick-open files from Go,
+// loads file contents on demand, reacts to fsnotify watch events, and exposes
+// vault, rename, move, recent-file, and Add to Vault operations.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  CloseLink, CreateNote, DeleteFolder, DeleteNote, GetInitialNote, GetWorkspace,
-  MoveNote, NewFolderOnDisk, OpenFile, OpenFolder, RenameFolder, UpdateNote,
+  AddToVault, ClearRecentFiles, CloseLink, CreateNote, CreateSubfolder,
+  DeleteNote, GetInitialNote, GetWorkspace, ListVaultDirs, MoveNote,
+  NewFolderOnDisk, OpenFile, OpenFilePath, OpenFolder, RenameNote, SelectVault,
 } from '../../wailsjs/go/main/App';
 import { EventsOn } from '../../wailsjs/runtime/runtime';
-import { main } from '../../wailsjs/go/models';
+import { vault } from '../../wailsjs/go/models';
+import {
+  DocState, SaveOutcome, extractErrorMessage, isDocDirty, isQuickOpenNote,
+  normalizeEOL, useDocuments,
+} from './useDocuments';
 
-export type Note = main.Note;
-export type Folder = main.Folder;
+export type Note = vault.Note;
+export type Folder = vault.Folder;
+export type VaultDir = vault.VaultDir;
+export type { DocState, SaveOutcome };
+export { isQuickOpenNote, isDocDirty };
 
-const AUTOSAVE_MS = 500;
+export interface ConflictInfo {
+  id: string;
+  title: string;
+}
 
 export interface WorkspaceApi {
   folders: Folder[];
   notes: Note[];
+  docs: Record<string, DocState>;
+  vaultPath: string;
+  recentFiles: string[];
+  vaultCandidates: string[];
   activeId: string | null;
   activeNote: Note | null;
-  // id of the most recently created note, so the editor can open it in edit mode
-  // (an existing note keeps whatever view the user last chose).
+  activeDoc: DocState | null;
   freshNoteId: string | null;
-  saving: boolean;
   loaded: boolean;
+  conflict: ConflictInfo | null;
+  openError: string | null;
+  clearConflict: () => void;
+  clearOpenError: () => void;
+  isDirty: (id: string) => boolean;
+  isQuickOpen: (note: Pick<Note, 'linked' | 'folderId'>) => boolean;
   select: (id: string) => void;
+  ensureLoaded: (id: string) => Promise<Note | null>;
   newNote: (folderId?: string) => Promise<void>;
   newFolder: (name?: string) => Promise<void>;
+  newSubfolder: (parentFolderId: string, name?: string) => Promise<void>;
   renameNote: (id: string, title: string) => Promise<void>;
-  renameFolder: (id: string, name: string) => Promise<void>;
   removeNote: (id: string) => Promise<void>;
   removeFolder: (id: string) => Promise<void>;
-  // Move a note into another folder (id, "" for Unfiled, or a "linked:<dir>" id).
   moveNote: (id: string, targetFolderId: string) => Promise<void>;
   setBody: (id: string, body: string) => void;
-  flush: () => Promise<void>;
-  // Linked files/folders: index real .md files in their original locations.
+  saveNote: (id: string, opts?: { force?: boolean }) => Promise<SaveOutcome>;
+  saveActive: () => Promise<SaveOutcome | null>;
+  saveAllVault: () => Promise<SaveOutcome[]>;
+  reloadNote: (id: string) => Promise<void>;
+  discardNote: (id: string) => void;
+  dirtyQuickOpenNotes: () => Note[];
   openFolder: () => Promise<void>;
   openFile: () => Promise<void>;
+  openFilePath: (path: string) => Promise<void>;
+  clearRecentFiles: () => Promise<void>;
+  selectVault: (dir: string) => Promise<void>;
+  listVaultDirs: () => Promise<VaultDir[]>;
+  addToVault: (sourceId: string, destDir: string, move: boolean) => Promise<Note>;
   closeLink: (id: string) => Promise<void>;
 }
 
 export function useWorkspace(): WorkspaceApi {
   const [folders, setFolders] = useState<Folder[]>([]);
-  const [notes, setNotes] = useState<Note[]>([]);
+  const [rawNotes, setRawNotes] = useState<Note[]>([]);
+  const [vaultPath, setVaultPath] = useState('');
+  const [recentFiles, setRecentFiles] = useState<string[]>([]);
+  const [vaultCandidates, setVaultCandidates] = useState<string[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [freshNoteId, setFreshNoteId] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [conflict, setConflict] = useState<ConflictInfo | null>(null);
+  const [openError, setOpenError] = useState<string | null>(null);
 
-  const notesRef = useRef<Note[]>([]);
-  notesRef.current = notes;
-  const timer = useRef<number | null>(null);
-  const pendingId = useRef<string | null>(null);
+  const rawNotesRef = useRef<Note[]>([]);
+  rawNotesRef.current = rawNotes;
+  const activeIdRef = useRef<string | null>(null);
+  activeIdRef.current = activeId;
 
-  // reload pulls the merged tree (embedded + linked) from Go. selectId, when
-  // given, becomes the active note (used after opening a file). Otherwise the
-  // current selection is preserved if it still exists.
+  const onNoteSaved = useCallback((id: string, updated: Note) => {
+    setRawNotes(prev => prev.map(n => (n.id === id
+      ? vault.Note.createFrom({
+        ...n,
+        title: updated.title,
+        body: normalizeEOL(updated.body),
+        updatedAt: updated.updatedAt,
+        hash: updated.hash,
+        loaded: true,
+      })
+      : n)));
+  }, []);
+
+  const onConflict = useCallback((id: string, title: string) => {
+    setConflict(cur => cur ?? { id, title });
+  }, []);
+
+  const docsApi = useDocuments(rawNotesRef, onNoteSaved, onConflict);
+  const {
+    docs,
+    getDoc,
+    isDirty,
+    syncNotes,
+    registerNote,
+    promoteDoc,
+    renameDoc,
+    loadDoc,
+    edit,
+    save,
+    saveAllVault,
+    reloadDoc,
+    discardDoc,
+    dropDoc,
+  } = docsApi;
+
+  const notes = useMemo(() => rawNotes.map(n => {
+    const doc = docs[n.id];
+    if (!doc || !doc.loaded) return n;
+    return vault.Note.createFrom({ ...n, body: doc.draft, loaded: true });
+  }), [rawNotes, docs]);
+
   const reload = useCallback(async (selectId?: string) => {
     const ws = await GetWorkspace();
     const nextNotes = ws.notes ?? [];
     setFolders(ws.folders ?? []);
-    setNotes(nextNotes);
+    setVaultPath(ws.vaultPath ?? '');
+    setRecentFiles(ws.recentFiles ?? []);
+    setVaultCandidates(ws.vaultCandidates ?? []);
+    rawNotesRef.current = nextNotes;
+    setRawNotes(nextNotes);
+    syncNotes(nextNotes);
     if (selectId) setFreshNoteId(null);
     setActiveId(cur => {
       if (selectId && nextNotes.some(n => n.id === selectId)) return selectId;
@@ -68,7 +144,16 @@ export function useWorkspace(): WorkspaceApi {
       return nextNotes[0]?.id ?? null;
     });
     setLoaded(true);
-  }, []);
+  }, [syncNotes]);
+
+  // Load the active note's file contents on demand whenever selection changes.
+  useEffect(() => {
+    if (!activeId) return;
+    const doc = getDoc(activeId);
+    if (!doc || (!doc.loaded && !doc.loading)) {
+      void loadDoc(activeId);
+    }
+  }, [activeId, getDoc, loadDoc]);
 
   const openFolder = useCallback(async () => {
     const dir = await OpenFolder();
@@ -76,117 +161,231 @@ export function useWorkspace(): WorkspaceApi {
   }, [reload]);
 
   const openFile = useCallback(async () => {
-    const id = await OpenFile();
-    if (id) await reload(id);
+    try {
+      const id = await OpenFile();
+      if (id) await reload(id);
+    } catch (err) {
+      setOpenError(extractErrorMessage(err));
+    }
   }, [reload]);
 
-  const closeLink = useCallback(async (id: string) => {
-    await CloseLink(id);
+  const openFilePath = useCallback(async (path: string) => {
+    try {
+      const id = await OpenFilePath(path);
+      if (id) await reload(id);
+    } catch (err) {
+      setOpenError(extractErrorMessage(err));
+      await reload();
+    }
+  }, [reload]);
+
+  const clearRecentFiles = useCallback(async () => {
+    await ClearRecentFiles();
+    setRecentFiles([]);
+  }, []);
+
+  const selectVault = useCallback(async (dir: string) => {
+    await SelectVault(dir);
     await reload();
   }, [reload]);
+
+  const listVaultDirs = useCallback(async (): Promise<VaultDir[]> => {
+    const dirs = await ListVaultDirs();
+    return dirs ?? [];
+  }, []);
+
+  const addToVault = useCallback(async (sourceId: string, destDir: string, move: boolean): Promise<Note> => {
+    let doc = getDoc(sourceId);
+    if (!doc || !doc.loaded) {
+      await loadDoc(sourceId);
+      doc = getDoc(sourceId);
+    }
+    const srcNote = rawNotesRef.current.find(n => n.id === sourceId);
+    const body = doc?.draft ?? srcNote?.body ?? '';
+    const created = await AddToVault(vault.AddToVaultRequest.createFrom({
+      sourceId,
+      destDir,
+      body,
+      move,
+    }));
+    promoteDoc(sourceId, created);
+    await reload(created.id);
+    return created;
+  }, [getDoc, loadDoc, promoteDoc, reload]);
+
+  const closeLink = useCallback(async (id: string) => {
+    dropDoc(id);
+    await CloseLink(id);
+    await reload();
+  }, [dropDoc, reload]);
 
   const select = useCallback((id: string) => { setFreshNoteId(null); setActiveId(id); }, []);
 
   const newNote = useCallback(async (folderId = '') => {
     const n = await CreateNote(folderId, 'Untitled');
-    setNotes(prev => [...prev, n]);
+    rawNotesRef.current = [...rawNotesRef.current, n];
+    setRawNotes(prev => [...prev, n]);
+    registerNote(n);
     setFreshNoteId(n.id);
     setActiveId(n.id);
-  }, []);
+  }, [registerNote]);
 
-  // A folder backed by a real directory carries a "linked:" id.
-  const isLinkedId = (id: string) => id.startsWith('linked:');
-
-  // newFolder creates a real directory on disk (the user picks where) and links
-  // it. New notes saved into it become .md files in that folder.
-  const newFolder = useCallback(async (name = 'New Folder') => {
+  const newFolder = useCallback(async (name = 'EasyNote') => {
     const id = await NewFolderOnDisk(name);
     if (id) await reload();
   }, [reload]);
 
-  const renameNote = useCallback(async (id: string, title: string) => {
-    const note = notesRef.current.find(n => n.id === id);
-    if (!note) return;
-    // Linked notes take their title from the filename; renaming is a no-op here
-    // (the file on disk is the source of truth).
-    if (note.linked) return;
-    const u = await UpdateNote(main.Note.createFrom({ ...note, title }));
-    setNotes(prev => prev.map(n => (n.id === id ? u : n)));
-  }, []);
+  const newSubfolder = useCallback(async (parentFolderId: string, name = 'New Folder') => {
+    try {
+      await CreateSubfolder(parentFolderId, name);
+      await reload();
+    } catch (err) {
+      setOpenError(extractErrorMessage(err));
+    }
+  }, [reload]);
 
-  const renameFolder = useCallback(async (id: string, name: string) => {
-    await RenameFolder(id, name);
-    setFolders(prev => prev.map(f => (f.id === id ? main.Folder.createFrom({ ...f, name }) : f)));
-  }, []);
+  const renameNote = useCallback(async (id: string, title: string) => {
+    const note = rawNotesRef.current.find(n => n.id === id);
+    if (!note) return;
+    const trimmed = title.trim();
+    if (!trimmed || trimmed === note.title) return;
+    // Flush dirty vault notes before renaming on disk; quick-open notes preserve
+    // their unsaved draft across the rename via renameDoc.
+    if (!isQuickOpenNote(note) && isDirty(id)) {
+      const outcome = await save(id);
+      if (outcome.status === 'conflict' || outcome.status === 'error') return;
+    }
+    try {
+      const renamed = await RenameNote(id, trimmed);
+      renameDoc(id, renamed.id);
+      await reload(activeIdRef.current === id ? renamed.id : undefined);
+    } catch (err) {
+      setOpenError(extractErrorMessage(err));
+    }
+  }, [isDirty, renameDoc, reload, save]);
 
   const removeNote = useCallback(async (id: string) => {
+    dropDoc(id);
     await DeleteNote(id);
-    const remaining = notesRef.current.filter(n => n.id !== id);
-    setNotes(remaining);
+    const remaining = rawNotesRef.current.filter(n => n.id !== id);
+    rawNotesRef.current = remaining;
+    setRawNotes(remaining);
     setActiveId(cur => (cur === id ? remaining[0]?.id ?? null : cur));
-  }, []);
+  }, [dropDoc]);
 
   const removeFolder = useCallback(async (id: string) => {
-    // A linked folder is unlinked (files left on disk), not deleted.
-    if (isLinkedId(id)) {
-      await CloseLink(id);
-      await reload();
-      return;
-    }
-    await DeleteFolder(id);
-    setFolders(prev => prev.filter(f => f.id !== id));
-    setNotes(prev => prev.map(n => (n.folderId === id ? main.Note.createFrom({ ...n, folderId: '' }) : n)));
-  }, [reload]);
+    // Detach the vault root after flushing any dirty vault notes.
+    const results = await saveAllVault();
+    if (results.some(r => r.status === 'conflict' || r.status === 'error')) return;
+    await CloseLink(id);
+    await reload();
+  }, [saveAllVault, reload]);
 
   const moveNote = useCallback(async (id: string, targetFolderId: string) => {
-    const cur = notesRef.current.find(n => n.id === id);
+    if (!targetFolderId) return;
+    const cur = rawNotesRef.current.find(n => n.id === id);
     if (!cur || cur.folderId === targetFolderId) return;
+    if (isDirty(id)) {
+      const outcome = await save(id);
+      if (outcome.status === 'conflict' || outcome.status === 'error') return;
+    }
+    dropDoc(id);
     const moved = await MoveNote(id, targetFolderId);
-    // The note id can change (embedded↔linked transitions), so reload the merged
-    // tree and select the moved note in its new identity.
     await reload(moved.id);
-  }, [reload]);
+  }, [dropDoc, isDirty, save, reload]);
 
-  const setBody = useCallback((id: string, body: string) => {
-    setNotes(prev => prev.map(n => (n.id === id ? main.Note.createFrom({ ...n, body }) : n)));
-    setSaving(true);
-    pendingId.current = id;
-    if (timer.current) window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(async () => {
-      const note = notesRef.current.find(n => n.id === id);
-      if (note) {
-        const u = await UpdateNote(note);
-        setNotes(prev => prev.map(n => (n.id === id ? u : n)));
-      }
-      setSaving(false);
-    }, AUTOSAVE_MS);
-  }, []);
+  const saveActive = useCallback(async (): Promise<SaveOutcome | null> => {
+    const id = activeIdRef.current;
+    if (!id) return null;
+    return save(id);
+  }, [save]);
 
-  const flush = useCallback(async () => {
-    if (timer.current) { window.clearTimeout(timer.current); timer.current = null; }
-    const id = pendingId.current;
-    if (!id) return;
-    const note = notesRef.current.find(n => n.id === id);
-    if (note) await UpdateNote(note);
-    setSaving(false);
-  }, []);
+  const reloadNote = useCallback(async (id: string) => {
+    await reloadDoc(id);
+    setConflict(cur => (cur?.id === id ? null : cur));
+  }, [reloadDoc]);
+
+  const dirtyQuickOpenNotes = useCallback((): Note[] => {
+    return rawNotesRef.current.filter(n => isQuickOpenNote(n) && isDirty(n.id));
+  }, [isDirty]);
+
+  const clearConflict = useCallback(() => setConflict(null), []);
+  const clearOpenError = useCallback(() => setOpenError(null), []);
 
   useEffect(() => {
-    const off = EventsOn('open-file', (id: string) => {
-      if (id) void flush().then(() => reload(id));
+    const offOpen = EventsOn('open-file', (id: string) => {
+      if (id) void reload(id);
+    });
+    const offTree = EventsOn('vault:tree-changed', () => {
+      void reload();
+    });
+    const offFile = EventsOn('vault:file-changed', (id: string) => {
+      if (!id) return;
+      const doc = getDoc(id);
+      // Unloaded files will read fresh content on demand when opened.
+      if (!doc || !doc.loaded || doc.saving) return;
+      if (isDocDirty(doc)) {
+        const note = rawNotesRef.current.find(n => n.id === id);
+        onConflict(id, note?.title || 'Untitled');
+      } else {
+        void reloadDoc(id);
+      }
     });
     void (async () => {
       const initial = await GetInitialNote();
       await reload(initial || undefined);
     })();
-    return off;
-  }, [reload, flush]);
+    return () => {
+      offOpen();
+      offTree();
+      offFile();
+    };
+  }, [getDoc, onConflict, reload, reloadDoc]);
 
   const activeNote = notes.find(n => n.id === activeId) ?? null;
+  const activeDoc = activeId ? (docs[activeId] ?? null) : null;
 
   return {
-    folders, notes, activeId, activeNote, freshNoteId, saving, loaded,
-    select, newNote, newFolder, renameNote, renameFolder, removeNote, removeFolder, moveNote, setBody, flush,
-    openFolder, openFile, closeLink,
+    folders,
+    notes,
+    docs,
+    vaultPath,
+    recentFiles,
+    vaultCandidates,
+    activeId,
+    activeNote,
+    activeDoc,
+    freshNoteId,
+    loaded,
+    conflict,
+    openError,
+    clearConflict,
+    clearOpenError,
+    isDirty,
+    isQuickOpen: isQuickOpenNote,
+    select,
+    ensureLoaded: loadDoc,
+    newNote,
+    newFolder,
+    newSubfolder,
+    renameNote,
+    removeNote,
+    removeFolder,
+    moveNote,
+    setBody: edit,
+    saveNote: save,
+    saveActive,
+    saveAllVault,
+    reloadNote,
+    discardNote: discardDoc,
+    dirtyQuickOpenNotes,
+    openFolder,
+    openFile,
+    openFilePath,
+    clearRecentFiles,
+    selectVault,
+    listVaultDirs,
+    addToVault,
+    closeLink,
   };
 }

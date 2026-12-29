@@ -100,8 +100,9 @@
   font-size: 11px; color: var(--ink-soft);
 }
 .statusbar .sb-accent { color: var(--accent); font-weight: 700; }
-.statusbar .right { margin-left: auto; display: flex; gap: 14px; }
-[dir="rtl"] .statusbar .right { margin-left: 0; margin-right: auto; }
+.statusbar .sb-unsaved { color: var(--accent); font-weight: 700; }
+.statusbar .sb-err { color: #e5484d; font-weight: 700; }
+.statusbar .right { margin-inline-start: auto; display: flex; gap: 14px; }
 
 /* ---------- M2: sidebar + notes tree ---------- */
 .sidebar {
@@ -162,7 +163,26 @@
 }
 [dir="rtl"] .tree .sec .sec-add { margin-left: 0; margin-right: auto; }
 .tree .sec .sec-add:hover { background: var(--fill); color: var(--ink); }
+.tree .sec .sec-clear {
+  margin-inline-start: auto; border: 0; background: transparent; color: var(--ink-soft);
+  font-size: 10px; text-transform: none; letter-spacing: 0; padding: 1px 5px; border-radius: 4px;
+}
+.tree .sec .sec-clear:hover { background: var(--fill); color: var(--ink); }
 .tree .empty { color: var(--ink-soft); padding: 6px 8px; font-style: italic; }
+
+.recent-item {
+  display: flex; align-items: center; width: 100%; border: 0; background: transparent;
+  padding: 4px 8px; border-radius: 5px; color: var(--ink-soft); font-size: 12px;
+  text-align: start; cursor: pointer;
+}
+.recent-item:hover { background: var(--fill); color: var(--ink); }
+
+.ctx-menu {
+  position: fixed; z-index: 60; min-width: 175px;
+  background: var(--win); border: 1.5px solid var(--stroke); border-radius: 9px;
+  box-shadow: 0 18px 40px -16px rgba(0,0,0,.5);
+  padding: 5px; display: flex; flex-direction: column; gap: 1px;
+}
 
 .folder, .note-item {
   display: flex; align-items: center; gap: 6px; padding: 5px 6px; border-radius: 5px;
@@ -211,7 +231,36 @@
   transform: translateX(-50%);
   border: 5px solid transparent; border-bottom-color: var(--ink);
 }
+.tooltip-bubble.above::after { /* arrow pointing down when flipped above anchor */
+  bottom: auto; top: 100%;
+  border-bottom-color: transparent; border-top-color: var(--ink);
+}
 @keyframes tip-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+/* Unsaved indicator dot (title bar, sidebar row, three-pane list row).
+   Uses logical properties so LTR/RTL alignment works without overrides. */
+.dirty-dot {
+  display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent); flex: none;
+}
+.titlebar .dirty-dot { margin-inline-start: 2px; }
+
+/* Fixed-size slot at the inline end of a sidebar note row: shows the unsaved
+   dot at rest and swaps in the delete/close button on hover without shifting
+   the label. */
+.row-action {
+  position: relative; flex: none; width: 20px; height: 20px;
+  display: grid; place-items: center; margin-inline-start: auto;
+}
+.row-action .row-del {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  padding: 0; pointer-events: none;
+}
+.note-item:hover .row-action .dirty-dot,
+.note-item:has(.row-del:focus-visible) .row-action .dirty-dot { opacity: 0; pointer-events: none; }
+.note-item:hover .row-action .row-del,
+.row-action .row-del:focus-visible { opacity: .8; pointer-events: auto; }
+.row-action .row-del:hover { opacity: 1; }
+
 .row-del, .row-add {
   border: 0; background: transparent; color: var(--ink-soft); font-size: 11px;
   padding: 2px 5px; border-radius: 4px; opacity: 0; flex: none;
@@ -533,10 +582,41 @@ select.select-input option { background: var(--win); color: var(--ink); }
 .dlg-foot .danger { border: 0; background: #d64545; color: #fff; border-radius: 7px; padding: 8px 16px; font-weight: 700; font-size: 12px; margin-left: auto; }
 .dlg-foot .danger:hover { background: #c23a3a; }
 [dir="rtl"] .dlg-foot .danger { margin-left: 0; margin-right: auto; }
+.dlg-foot-end { display: flex; gap: 8px; margin-inline-start: auto; }
+.dlg-foot-end .solid, .dlg-foot-end .danger { margin-left: 0; margin-right: 0; margin-inline-start: 0; }
 
 .confirm-dlg { max-width: 400px; }
 .confirm-body { padding: 18px 16px 4px; }
 .confirm-body p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ink); }
+
+/* Add to Vault & Vault Picker dialogs */
+.atv-dlg { max-width: 460px; }
+.atv-body { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.atv-lead { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ink); }
+.atv-select {
+  width: 100%; height: 34px; padding: 0 10px; border-radius: 7px;
+  border: 1.5px solid var(--stroke); background: var(--paper); color: var(--ink);
+  font-size: 12.5px; outline: none;
+}
+.atv-select:focus { border-color: var(--accent); }
+.atv-warn {
+  padding: 10px 12px; border-radius: 8px; font-size: 12px; line-height: 1.45;
+  background: color-mix(in oklch, #d4a017 16%, transparent);
+  border: 1px solid color-mix(in oklch, #d4a017 45%, transparent);
+  color: var(--ink);
+}
+.atv-warn code { font-family: var(--mono); font-size: 11px; }
+
+.vault-pick-list { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow: auto; }
+.vault-pick-item {
+  display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: start;
+  padding: 9px 11px; border-radius: 8px; border: 1.5px solid var(--stroke);
+  background: var(--paper); color: var(--ink); cursor: pointer;
+}
+.vault-pick-item:hover { background: var(--fill); }
+.vault-pick-item.on { border-color: var(--accent); background: var(--accent-soft); }
+.vault-pick-item .vp-name { font-size: 13px; font-weight: 700; }
+.vault-pick-item .vp-path { font-size: 11px; color: var(--ink-soft); word-break: break-all; direction: ltr; }
 
 /* ---------- M6: three-pane, focus, about ---------- */
 .rail {
@@ -560,7 +640,8 @@ select.select-input option { background: var(--win); color: var(--ink); }
 .nl-item { padding: 8px 10px; border-radius: 7px; cursor: default; border: 1.5px solid transparent; }
 .nl-item:hover { background: var(--fill); }
 .nl-item.active { background: var(--accent-soft); border-color: var(--accent-line); }
-.nl-title { font-size: 12.5px; font-weight: 700; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nl-head { display: flex; align-items: center; gap: 6px; }
+.nl-title { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 700; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nl-snippet { font-size: 11px; color: var(--ink-soft); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-list .empty { color: var(--ink-soft); font-style: italic; padding: 6px 4px; font-size: 12px; }
 
@@ -696,3 +777,22 @@ select.select-input option { background: var(--win); color: var(--ink); }
 .real table { border-collapse: collapse; margin: 0 0 .9em; width: 100%; }
 .real th, .real td { border: 1px solid var(--stroke); padding: 6px 10px; text-align: start; }
 .real th { background: var(--fill); }
+
+/* GFM task-list checkboxes in preview: custom styling so the disabled checkmark
+   uses a high-contrast dark mark instead of Chromium's pale white-on-grey default. */
+.real input[type="checkbox"] {
+  appearance: none; -webkit-appearance: none;
+  display: inline-grid; place-items: center;
+  width: 14px; height: 14px; margin: 0; margin-inline-end: 6px;
+  vertical-align: -2px; border-radius: 3.5px;
+  border: 1.5px solid var(--stroke-strong); background: var(--fill);
+  opacity: 1; cursor: default;
+}
+.real input[type="checkbox"]:checked {
+  background: var(--check-bg); border-color: var(--check-bg);
+}
+.real input[type="checkbox"]:checked::after {
+  content: ""; width: 4px; height: 7.5px;
+  border: solid var(--check-mark); border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}

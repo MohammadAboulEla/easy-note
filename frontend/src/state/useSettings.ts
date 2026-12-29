@@ -5,7 +5,7 @@ import {
   AiBehavior, Appearance, DEFAULT_SETTINGS, Dir, LayoutMode, Settings, ThemeChoice, applySettings,
 } from './settings';
 import { GetSettings, SaveSettings } from '../../wailsjs/go/main/App';
-import { main } from '../../wailsjs/go/models';
+import { settings as settingsModel } from '../../wailsjs/go/models';
 
 const SAVE_MS = 400;
 
@@ -44,7 +44,7 @@ export function useSettings(): SettingsApi {
     if (!loaded.current) return;
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
-      SaveSettings(main.Settings.createFrom(settings));
+      SaveSettings(settingsModel.Settings.createFrom(settings));
     }, SAVE_MS);
   }, [settings]);
 

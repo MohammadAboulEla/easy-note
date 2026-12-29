@@ -1,5 +1,5 @@
 import {
-  cloneElement, isValidElement, ReactElement, useCallback, useRef, useState,
+  cloneElement, isValidElement, ReactElement, useCallback, useEffect, useRef, useState,
 } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -9,7 +9,7 @@ interface Props {
   delay?: number;          // hover delay in ms before showing
 }
 
-interface Pos { left: number; top: number; arrow: number }
+interface Pos { left: number; top: number; arrow: number; above: boolean }
 
 const GAP = 8;     // space between anchor and bubble
 const MARGIN = 6;  // min distance from the viewport edge
@@ -18,15 +18,17 @@ const MARGIN = 6;  // min distance from the viewport edge
 // directly (no wrapper element), so it never alters flex/grid layout. The bubble
 // is portaled into document.body to escape any overflow:auto/hidden ancestor
 // (e.g. the scrolling sidebar) and is clamped to the viewport so long text never
-// runs off-screen. Styling lives in app.css (.tooltip-bubble).
+// runs off-screen. Flips above the anchor when near the bottom edge.
 export function Tooltip({ tip, children, delay = 350 }: Props) {
   const anchorRef = useRef<HTMLElement | null>(null);
   const bubbleRef = useRef<HTMLDivElement>(null);
   const timer = useRef<number | null>(null);
   const [pos, setPos] = useState<Pos | null>(null);
 
-  // Position below the anchor, centered, then clamp horizontally; the arrow
-  // tracks the anchor center even after clamping.
+  useEffect(() => () => {
+    if (timer.current) window.clearTimeout(timer.current);
+  }, []);
+
   const place = useCallback(() => {
     const anchor = anchorRef.current, bubble = bubbleRef.current;
     if (!anchor || !bubble) return;
@@ -35,13 +37,17 @@ export function Tooltip({ tip, children, delay = 350 }: Props) {
     const center = a.left + a.width / 2;
     let left = center - b.width / 2;
     left = Math.max(MARGIN, Math.min(left, window.innerWidth - b.width - MARGIN));
-    setPos({ left, top: a.bottom + GAP, arrow: center - left });
+    const above = a.bottom + GAP + b.height > window.innerHeight - MARGIN && a.top - GAP - b.height >= MARGIN;
+    const top = above ? a.top - b.height - GAP : a.bottom + GAP;
+    const arrow = Math.max(10, Math.min(center - left, b.width - 10));
+    setPos({ left, top, arrow, above });
   }, []);
 
   const show = () => {
     if (!tip) return;
+    if (timer.current) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
-      setPos({ left: -9999, top: -9999, arrow: 0 }); // mount off-screen, then measure
+      setPos({ left: -9999, top: -9999, arrow: 0, above: false });
       requestAnimationFrame(place);
     }, delay);
   };
@@ -73,7 +79,7 @@ export function Tooltip({ tip, children, delay = 350 }: Props) {
         ? createPortal(
             <div
               ref={bubbleRef}
-              className="tooltip-bubble"
+              className={`tooltip-bubble${pos.above ? ' above' : ''}`}
               style={{ left: pos.left, top: pos.top, ['--tip-arrow' as any]: `${pos.arrow}px` }}
               role="tooltip"
             >

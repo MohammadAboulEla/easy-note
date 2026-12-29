@@ -32,6 +32,8 @@ func main() {
 		// of a mismatched background before the frontend paints.
 		BackgroundColour: &options.RGBA{R: 0x16, G: 0x17, B: 0x1a, A: 1},
 		OnStartup:        app.startup,
+		OnBeforeClose:    app.beforeClose,
+		OnShutdown:       app.shutdown,
 		SingleInstanceLock: &options.SingleInstanceLock{
 			UniqueId:               "com.makadi.easynote",
 			OnSecondInstanceLaunch: app.onSecondInstanceLaunch,

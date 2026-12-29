@@ -4,6 +4,7 @@ import {
 import { InsertKind } from './MenuBar';
 import { renderMarkdown } from '../lib/markdown';
 import { highlightMarkdown } from '../lib/highlight';
+import { detectTextDir } from '../lib/textDir';
 import { EditorStats } from './StatusBar';
 import { AiOverlay, AiState } from './AiOverlay';
 import { Tooltip } from './Tooltip';
@@ -15,12 +16,15 @@ export interface EditorHandle {
   format: (kind: InsertKind) => void;
   undo: () => void;
   redo: () => void;
+  focus: () => void;
 }
 
 interface Props {
   noteId: string;
+  docKey?: string;
   isNew?: boolean;
   body: string;
+  defaultDir?: 'ltr' | 'rtl';
   onChange: (body: string) => void;
   onStats: (stats: EditorStats) => void;
   focus?: boolean;
@@ -91,14 +95,16 @@ const PREFIX: Partial<Record<InsertKind, string>> = {
 };
 
 export const Editor = forwardRef<EditorHandle, Props>(function Editor(
-  { noteId, isNew, body, onChange, onStats, focus, behavior }, ref,
+  { noteId, docKey, isNew, body, defaultDir = 'ltr', onChange, onStats, focus, behavior }, ref,
 ) {
   const [view, setView] = useState<ViewMode>('preview');
   // Split-pane ratio: percentage width of the editor (left) pane. Dragged via
   // the divider; clamped so neither pane collapses.
   const [splitPct, setSplitPct] = useState(50);
   const splitRef = useRef<HTMLDivElement>(null);
-  const [textDir, setTextDir] = useState<'ltr' | 'rtl'>('ltr');
+  const [textDir, setTextDir] = useState<'ltr' | 'rtl'>(() => detectTextDir(body) ?? defaultDir);
+  const manualDirRef = useRef(false);
+  const awaitingFirstTextRef = useRef(detectTextDir(body) === null);
   const [html, setHtml] = useState('');
   const [ai, setAi] = useState<AiState>(IDLE_AI);
   const taRef = useRef<HTMLTextAreaElement>(null);
@@ -146,14 +152,32 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
   const doUndo = () => applySnapshot(history.undo());
   const doRedo = () => applySnapshot(history.redo());
 
+  const historyKey = docKey ?? noteId;
   useEffect(() => {
     // Switching notes preserves the user's last-chosen view (edit/preview);
     // only a freshly created note forces edit mode so they can start typing.
+    // Keying on docKey (sessionId:version) preserves cursor and undo history
+    // when a quick-open file is promoted to the vault via Add to Vault.
     if (isNew) setView('edit');
     setAi(IDLE_AI);
+    const detected = detectTextDir(body);
+    manualDirRef.current = false;
+    awaitingFirstTextRef.current = detected === null;
+    setTextDir(detected ?? defaultDir);
     history.reset(body, [body.length, body.length]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [noteId]);
+  }, [historyKey]);
+
+  // For a newly created empty note, auto-pick direction once the user types the
+  // first strong directional characters (unless they flipped it manually).
+  useEffect(() => {
+    if (!awaitingFirstTextRef.current || manualDirRef.current) return;
+    const detected = detectTextDir(body);
+    if (detected) {
+      awaitingFirstTextRef.current = false;
+      setTextDir(detected);
+    }
+  }, [body]);
   useEffect(() => { if (effectiveView !== 'edit') setAi(IDLE_AI); }, [effectiveView]);
 
   useEffect(() => {
@@ -210,7 +234,12 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
     const w = WRAP[kind]; if (w) return applyWrap(w[0], w[1]);
     const p = PREFIX[kind]; if (p) applyPrefix(p);
   }
-  useImperativeHandle(ref, () => ({ format, undo: doUndo, redo: doRedo }));
+  useImperativeHandle(ref, () => ({
+    format,
+    undo: doUndo,
+    redo: doRedo,
+    focus: () => { taRef.current?.focus(); },
+  }));
 
   // ---- AI tweak ----
   function openBubble(e: React.MouseEvent<HTMLTextAreaElement>) {
@@ -457,7 +486,11 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
         <Tooltip tip={`Text direction: ${textDir.toUpperCase()} (click to flip)`}>
           <button
             className="fb"
-            onClick={() => setTextDir(d => (d === 'ltr' ? 'rtl' : 'ltr'))}
+            onClick={() => {
+              manualDirRef.current = true;
+              awaitingFirstTextRef.current = false;
+              setTextDir(d => (d === 'ltr' ? 'rtl' : 'ltr'));
+            }}
           >
             {textDir === 'ltr' ? '⇥' : '⇤'}
           </button>
