@@ -425,3 +425,66 @@ func TestMigrateLinksMultiFolderAndAddToVault(t *testing.T) {
 		t.Fatalf("moved FolderID = %q, want %q", moved.FolderID, FolderID(dir2))
 	}
 }
+
+func TestRecentVaultsDedupPreserveAndPruneMissing(t *testing.T) {
+	svc, _, cfg, _, _ := newTestEnv(t)
+	v1 := t.TempDir()
+	v2 := t.TempDir()
+
+	cfg.SetVaultPath(v1)
+	cfg.SetVaultPath(v2)
+	cfg.SetVaultPath(v1)
+
+	recent := cfg.RecentVaults()
+	if len(recent) != 2 || !document.SamePath(recent[0], v1) || !document.SamePath(recent[1], v2) {
+		t.Fatalf("unexpected RecentVaults order/dedup: %v", recent)
+	}
+
+	// Saving UI settings must preserve VaultPath and RecentVaults.
+	saved := cfg.Save(settings.Settings{Theme: "light", Dir: "rtl", Layout: "classic"})
+	if !document.SamePath(saved.VaultPath, v1) || len(saved.RecentVaults) != 2 {
+		t.Fatalf("Save clobbered vault settings: vault=%q recent=%v", saved.VaultPath, saved.RecentVaults)
+	}
+
+	// Selecting a missing vault must return an error and prune it from RecentVaults.
+	missing := filepath.Join(t.TempDir(), "deleted-vault")
+	if err := os.MkdirAll(missing, 0o755); err != nil {
+		t.Fatalf("mkdir missing: %v", err)
+	}
+	cfg.SetVaultPath(missing)
+	if err := os.RemoveAll(missing); err != nil {
+		t.Fatalf("remove missing: %v", err)
+	}
+	if err := svc.SelectVault(missing); err == nil {
+		t.Fatalf("expected error selecting missing vault")
+	}
+	if document.ContainsPath(cfg.RecentVaults(), missing) {
+		t.Fatalf("expected missing vault pruned from RecentVaults, got %v", cfg.RecentVaults())
+	}
+}
+
+func TestRemoveRecentVaultGuardsActive(t *testing.T) {
+	svc, _, cfg, _, _ := newTestEnv(t)
+	v1 := t.TempDir()
+	v2 := t.TempDir()
+
+	cfg.SetVaultPath(v1)
+	cfg.SetVaultPath(v2) // v2 is now active; v1 is inactive
+
+	if err := svc.RemoveRecentVault(v2); err == nil {
+		t.Fatalf("expected error removing active vault")
+	}
+	if err := svc.RemoveRecentVault(v1); err != nil {
+		t.Fatalf("RemoveRecentVault inactive: %v", err)
+	}
+	if document.ContainsPath(cfg.RecentVaults(), v1) {
+		t.Fatalf("expected v1 removed from RecentVaults, got %v", cfg.RecentVaults())
+	}
+	if !document.ContainsPath(cfg.RecentVaults(), v2) {
+		t.Fatalf("expected active v2 to remain in RecentVaults, got %v", cfg.RecentVaults())
+	}
+	// Files on disk must remain untouched.
+	if _, err := os.Stat(v1); err != nil {
+		t.Fatalf("expected v1 directory untouched on disk: %v", err)
+	}
+}

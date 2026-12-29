@@ -189,6 +189,7 @@ export namespace settings {
 	    layout: string;
 	    vaultPath: string;
 	    recentFiles: string[];
+	    recentVaults: string[];
 	    appearance: Appearance;
 	    api: ApiConfig;
 	    ai: AiBehavior;
@@ -204,6 +205,7 @@ export namespace settings {
 	        this.layout = source["layout"];
 	        this.vaultPath = source["vaultPath"];
 	        this.recentFiles = source["recentFiles"];
+	        this.recentVaults = source["recentVaults"];
 	        this.appearance = this.convertValues(source["appearance"], Appearance);
 	        this.api = this.convertValues(source["api"], ApiConfig);
 	        this.ai = this.convertValues(source["ai"], AiBehavior);
@@ -321,6 +323,7 @@ export namespace vault {
 	    notes: Note[];
 	    vaultPath: string;
 	    recentFiles: string[];
+	    recentVaults: string[];
 	    vaultCandidates?: string[];
 	
 	    static createFrom(source: any = {}) {
@@ -333,6 +336,7 @@ export namespace vault {
 	        this.notes = this.convertValues(source["notes"], Note);
 	        this.vaultPath = source["vaultPath"];
 	        this.recentFiles = source["recentFiles"];
+	        this.recentVaults = source["recentVaults"];
 	        this.vaultCandidates = source["vaultCandidates"];
 	    }
 	

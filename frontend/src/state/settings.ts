@@ -57,6 +57,7 @@ export interface Settings {
   layout: LayoutMode;
   vaultPath: string;
   recentFiles: string[];
+  recentVaults: string[];
   appearance: Appearance;
   api: ApiConfig;
   ai: AiBehavior;
@@ -158,6 +159,7 @@ export const DEFAULT_SETTINGS: Settings = {
   layout: 'classic',
   vaultPath: '',
   recentFiles: [],
+  recentVaults: [],
   appearance: {
     accent: '#e0613a',    // per design: default orange
     pageBg: '',           // '' = follow theme (--paper); a hex picks a fixed tint

@@ -51,6 +51,7 @@ type Workspace struct {
 	Notes           []Note   `json:"notes"`
 	VaultPath       string   `json:"vaultPath"`
 	RecentFiles     []string `json:"recentFiles"`
+	RecentVaults    []string `json:"recentVaults"`
 	VaultCandidates []string `json:"vaultCandidates,omitempty"`
 }
 

@@ -9,7 +9,10 @@ import (
 	"memo/internal/document"
 )
 
-const MaxRecentFiles = 10
+const (
+	MaxRecentFiles  = 10
+	MaxRecentVaults = 8
+)
 
 // ApiConfig holds AI provider connection settings. The API key is stored locally
 // only (in settings.json under the user's config dir) and never logged.
@@ -68,8 +71,9 @@ type Settings struct {
 	Theme       string     `json:"theme"`  // light | dark | system
 	Dir         string     `json:"dir"`    // ltr | rtl
 	Layout      string     `json:"layout"` // classic | three-pane | focus
-	VaultPath   string     `json:"vaultPath"`
-	RecentFiles []string   `json:"recentFiles"`
+	VaultPath    string     `json:"vaultPath"`
+	RecentFiles  []string   `json:"recentFiles"`
+	RecentVaults []string   `json:"recentVaults"`
 	Appearance  Appearance `json:"appearance"`
 	API         ApiConfig  `json:"api"`
 	AI          AiBehavior `json:"ai"`
@@ -81,8 +85,9 @@ func Default() Settings {
 		Theme:       "dark",
 		Dir:         "ltr",
 		Layout:      "classic",
-		VaultPath:   "",
-		RecentFiles: []string{},
+		VaultPath:    "",
+		RecentFiles:  []string{},
+		RecentVaults: []string{},
 		Appearance: Appearance{
 			Accent:            "#e0613a",
 			PageBg:            "",
@@ -184,6 +189,9 @@ func (s *Store) Load() {
 	if s.current.RecentFiles == nil {
 		s.current.RecentFiles = []string{}
 	}
+	if s.current.RecentVaults == nil {
+		s.current.RecentVaults = []string{}
+	}
 }
 
 func (s *Store) persistLocked() {
@@ -192,6 +200,9 @@ func (s *Store) persistLocked() {
 	}
 	if s.current.RecentFiles == nil {
 		s.current.RecentFiles = []string{}
+	}
+	if s.current.RecentVaults == nil {
+		s.current.RecentVaults = []string{}
 	}
 	data, err := json.MarshalIndent(s.current, "", "  ")
 	if err != nil {
@@ -206,16 +217,18 @@ func (s *Store) Get() Settings {
 	defer s.mu.Unlock()
 	out := s.current
 	out.RecentFiles = append([]string{}, s.current.RecentFiles...)
+	out.RecentVaults = append([]string{}, s.current.RecentVaults...)
 	return out
 }
 
-// Save replaces user preferences while preserving backend-managed VaultPath
-// and RecentFiles so debounced UI saves cannot clobber them.
+// Save replaces user preferences while preserving backend-managed VaultPath,
+// RecentFiles, and RecentVaults so debounced UI saves cannot clobber them.
 func (s *Store) Save(in Settings) Settings {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	in.VaultPath = s.current.VaultPath
 	in.RecentFiles = append([]string{}, s.current.RecentFiles...)
+	in.RecentVaults = append([]string{}, s.current.RecentVaults...)
 	s.current = in
 	s.persistLocked()
 	return s.current
@@ -228,11 +241,45 @@ func (s *Store) VaultPath() string {
 	return s.current.VaultPath
 }
 
-// SetVaultPath updates and persists VaultPath.
+// SetVaultPath updates and persists VaultPath, recording non-empty paths in RecentVaults.
 func (s *Store) SetVaultPath(path string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.current.VaultPath = path
+	if path != "" {
+		next := make([]string, 0, MaxRecentVaults)
+		next = append(next, path)
+		for _, p := range s.current.RecentVaults {
+			if !document.SamePath(p, path) {
+				next = append(next, p)
+				if len(next) >= MaxRecentVaults {
+					break
+				}
+			}
+		}
+		s.current.RecentVaults = next
+	}
+	s.persistLocked()
+}
+
+// RecentVaults returns a copy of the persisted recently used vault directories.
+func (s *Store) RecentVaults() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.current.RecentVaults) == 0 {
+		return []string{}
+	}
+	return append([]string{}, s.current.RecentVaults...)
+}
+
+// RemoveRecentVault drops path from RecentVaults if present and persists.
+func (s *Store) RemoveRecentVault(path string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !document.ContainsPath(s.current.RecentVaults, path) {
+		return
+	}
+	s.current.RecentVaults = document.RemovePath(s.current.RecentVaults, path)
 	s.persistLocked()
 }
 

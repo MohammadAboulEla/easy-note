@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	_ "embed"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"sync"
@@ -21,10 +23,26 @@ type secondInstanceLaunch struct {
 	wd   string
 }
 
-const (
-	appVersion = "1.0.0"
-	appBuild   = "240"
-)
+//go:embed wails.json
+var wailsConfigJSON []byte
+
+const appBuild = "241"
+
+var appVersion = readAppVersion()
+
+// readAppVersion parses info.productVersion from the embedded wails.json so
+// the About dialog and Windows executable metadata share one source of truth.
+func readAppVersion() string {
+	var cfg struct {
+		Info struct {
+			ProductVersion string `json:"productVersion"`
+		} `json:"info"`
+	}
+	if err := json.Unmarshal(wailsConfigJSON, &cfg); err == nil && cfg.Info.ProductVersion != "" {
+		return cfg.Info.ProductVersion
+	}
+	return "0.0.0"
+}
 
 // VersionInfo is returned to the frontend for display (e.g. the About dialog).
 type VersionInfo struct {
@@ -115,7 +133,7 @@ func (a *App) startup(ctx context.Context) {
 	a.settings.Load()
 	a.vault.LoadLegacyLinks()
 
-	freshInstall := os.IsNotExist(wsErr) && os.IsNotExist(linksErr) && (os.IsNotExist(settingsErr) || a.settings.VaultPath() == "")
+	freshInstall := os.IsNotExist(wsErr) && os.IsNotExist(linksErr) && os.IsNotExist(settingsErr)
 	if freshInstall {
 		_, _ = a.vault.SeedVault()
 	} else {
@@ -332,6 +350,10 @@ func (a *App) SelectVault(dir string) error {
 	}
 	a.syncWatcher()
 	return nil
+}
+
+func (a *App) RemoveRecentVault(dir string) error {
+	return a.vault.RemoveRecentVault(dir)
 }
 
 func (a *App) ListVaultDirs() ([]vault.VaultDir, error) {

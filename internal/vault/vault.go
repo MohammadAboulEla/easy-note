@@ -137,6 +137,10 @@ func (s *Service) SelectVault(dir string) error {
 	}
 	info, err := os.Stat(abs)
 	if err != nil {
+		if os.IsNotExist(err) {
+			s.settings.RemoveRecentVault(abs)
+			return fmt.Errorf("vault folder not found: %s", abs)
+		}
 		return err
 	}
 	if !info.IsDir() {
@@ -155,6 +159,19 @@ func (s *Service) SetVault(abs string) {
 	s.mu.Unlock()
 	s.settings.SetVaultPath(abs)
 	s.session.PruneInside(abs)
+}
+
+// RemoveRecentVault removes an inactive vault directory from RecentVaults.
+// Files on disk are left untouched.
+func (s *Service) RemoveRecentVault(dir string) error {
+	if dir == "" {
+		return errors.New("empty vault path")
+	}
+	if cur := s.settings.VaultPath(); cur != "" && document.SamePath(cur, dir) {
+		return errors.New("cannot remove the active vault from the list")
+	}
+	s.settings.RemoveRecentVault(dir)
+	return nil
 }
 
 // FolderIDForPath returns the owning subfolder's FolderID if path is inside the
@@ -187,6 +204,7 @@ func (s *Service) GetWorkspace() Workspace {
 		Notes:           notes,
 		VaultPath:       s.settings.VaultPath(),
 		RecentFiles:     s.settings.RecentFiles(),
+		RecentVaults:    s.settings.RecentVaults(),
 		VaultCandidates: s.GetVaultCandidates(),
 	}
 }

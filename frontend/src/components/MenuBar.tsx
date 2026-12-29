@@ -8,6 +8,11 @@ export interface MenuBarProps {
   onNewFolder?: () => void;
   onOpenFolder?: () => void;
   onOpenFile?: () => void;
+  hasVault?: boolean;
+  vaultPath?: string;
+  recentVaults?: string[];
+  onSwitchVault?: (dir: string) => void;
+  onManageVaults?: () => void;
   recentFiles?: string[];
   onOpenRecent?: (path: string) => void;
   onClearRecent?: () => void;
@@ -90,15 +95,27 @@ export function MenuBar(props: MenuBarProps) {
   );
 
   const recent = props.recentFiles ?? [];
+  const otherVaults = (props.recentVaults ?? []).filter(
+    v => !props.vaultPath || v.toLowerCase() !== props.vaultPath.toLowerCase(),
+  );
   const fileLabel = (p: string) => p.split(/[\\/]/).pop() || p;
 
   return (
     <div className="menubar" ref={barRef}>
       {menu('file', 'File', <>
-        <Item label="New Note" accel="Ctrl+N" onClick={run(props.onNewNote)} />
+        <Item label="New Note" accel="Ctrl+N" disabled={props.hasVault === false} onClick={run(props.onNewNote)} />
         <Item label="New Vault…" onClick={run(props.onNewFolder)} />
         <Sep />
         <Item label="Open Vault…" onClick={run(props.onOpenFolder)} />
+        {otherVaults.length > 0 ? (
+          <>
+            <GroupLabel>Switch Vault</GroupLabel>
+            {otherVaults.map(v => (
+              <Item key={v} label={fileLabel(v)} onClick={run(() => props.onSwitchVault?.(v))} />
+            ))}
+            <Item label="Manage Vaults…" onClick={run(props.onManageVaults)} />
+          </>
+        ) : null}
         <Item label="Open File…" accel="Ctrl+O" onClick={run(props.onOpenFile)} />
         {props.canAddToVault ? (
           <Item label="Add to Vault…" onClick={run(props.onAddToVault)} />

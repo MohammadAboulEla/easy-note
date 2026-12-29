@@ -90,6 +90,10 @@ export function ReloadNote(arg1) {
   return window['go']['main']['App']['ReloadNote'](arg1);
 }
 
+export function RemoveRecentVault(arg1) {
+  return window['go']['main']['App']['RemoveRecentVault'](arg1);
+}
+
 export function RenameNote(arg1, arg2) {
   return window['go']['main']['App']['RenameNote'](arg1, arg2);
 }

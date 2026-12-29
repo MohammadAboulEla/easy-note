@@ -15,6 +15,8 @@ import { GuideDialog } from './components/GuideDialog';
 import { ChoiceDialog } from './components/ChoiceDialog';
 import { AddToVaultDialog } from './components/AddToVaultDialog';
 import { VaultPickerDialog } from './components/VaultPickerDialog';
+import { ManageVaultsDialog } from './components/ManageVaultsDialog';
+import { NewVaultDialog } from './components/NewVaultDialog';
 
 const ZERO_STATS: EditorStats = { words: 0, ln: 1, col: 1 };
 
@@ -28,7 +30,7 @@ function App() {
   const editorRef = useRef<EditorHandle>(null);
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
-  const [modal, setModal] = useState<'settings' | 'about' | 'guide' | 'needFolder' | null>(null);
+  const [modal, setModal] = useState<'settings' | 'about' | 'guide' | 'needFolder' | 'manageVaults' | 'newVault' | null>(null);
   const [stats, setStats] = useState<EditorStats>(ZERO_STATS);
   const [quitQueue, setQuitQueue] = useState<Note[]>([]);
   const [quitError, setQuitError] = useState<string | null>(null);
@@ -46,7 +48,11 @@ function App() {
     void wsRef.current.newNote(folderId);
   }, []);
   // The sidebars create notes via api.newNote; route them through the guard too.
-  const guardedWs = { ...ws, newNote: async (folderId?: string) => { newNote(folderId); } };
+  const guardedWs = {
+    ...ws,
+    newNote: async (folderId?: string) => { newNote(folderId); },
+    newFolder: async () => { setModal('newVault'); },
+  };
 
   const openAddToVault = useCallback((note: Note) => {
     if (!wsRef.current.isQuickOpen(note)) return;
@@ -169,9 +175,14 @@ function App() {
         <MenuBar
           settingsApi={settingsApi}
           onNewNote={() => newNote()}
-          onNewFolder={() => ws.newFolder()}
+          onNewFolder={() => setModal('newVault')}
           onOpenFolder={() => ws.openFolder()}
           onOpenFile={() => ws.openFile()}
+          hasVault={ws.folders.length > 0}
+          vaultPath={ws.vaultPath}
+          recentVaults={ws.recentVaults}
+          onSwitchVault={dir => void ws.selectVault(dir)}
+          onManageVaults={() => setModal('manageVaults')}
           recentFiles={ws.recentFiles}
           onOpenRecent={p => void ws.openFilePath(p)}
           onClearRecent={() => void ws.clearRecentFiles()}
@@ -212,6 +223,7 @@ function App() {
               onExpand={() => setSidebarCollapsed(false)}
               onCollapse={() => setSidebarCollapsed(true)}
               onAddToVault={openAddToVault}
+              onManageVaults={() => setModal('manageVaults')}
             />
             {editorPane}
           </>
@@ -245,11 +257,33 @@ function App() {
               <button className="ghost" onClick={() => setModal(null)}>Cancel</button>
               <div className="dlg-foot-end">
                 <button className="ghost" onClick={() => { setModal(null); void ws.openFolder(); }}>Open Vault…</button>
-                <button className="solid" autoFocus onClick={() => { setModal(null); void ws.newFolder(); }}>New Vault</button>
+                <button className="solid" autoFocus onClick={() => setModal('newVault')}>New Vault</button>
               </div>
             </div>
           </div>
         </div>
+      ) : null}
+
+      {modal === 'manageVaults' ? (
+        <ManageVaultsDialog
+          vaultPath={ws.vaultPath}
+          recentVaults={ws.recentVaults}
+          onSwitch={dir => ws.selectVault(dir)}
+          onRemove={dir => ws.removeRecentVault(dir)}
+          onOpenVault={() => ws.openFolder()}
+          onNewVault={() => setModal('newVault')}
+          onClose={() => setModal(null)}
+        />
+      ) : null}
+
+      {modal === 'newVault' ? (
+        <NewVaultDialog
+          onCreate={async name => {
+            setModal(null);
+            await ws.newFolder(name);
+          }}
+          onClose={() => setModal(null)}
+        />
       ) : null}
 
       {ws.vaultCandidates.length > 1 ? (

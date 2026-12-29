@@ -74,6 +74,8 @@ export function RailList({ api, collapsed, onToggleCollapse, onAddToVault }: Pro
     return n.body.replace(/[#>*`_\-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 64) || 'No additional text';
   };
 
+  const hasVault = topFolders.length > 0;
+
   return (
     <>
       <aside className="rail">
@@ -84,7 +86,14 @@ export function RailList({ api, collapsed, onToggleCollapse, onAddToVault }: Pro
             onClick={onToggleCollapse}
           >{collapsed ? '»' : '«'}</button>
         </Tooltip>
-        <Tooltip tip="New note"><button className="rail-new" aria-label="New note" onClick={() => api.newNote(sel === 'all' || sel === 'open' ? '' : sel)}>+</button></Tooltip>
+        <Tooltip tip={hasVault ? 'New note' : 'Open a vault first'}>
+          <button
+            className="rail-new"
+            aria-label="New note"
+            disabled={!hasVault}
+            onClick={() => api.newNote(sel === 'all' || sel === 'open' ? '' : sel)}
+          >+</button>
+        </Tooltip>
         <Tooltip tip="All notes"><button className={`rail-item${sel === 'all' ? ' on' : ''}`} onClick={() => setSel('all')}>◎</button></Tooltip>
         {topFolders.map(f => (
           <Tooltip key={f.id} tip={f.name}>

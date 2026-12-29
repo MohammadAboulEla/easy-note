@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Folder, Note, WorkspaceApi, isDocDirty } from '../state/useWorkspace';
 import { FolderIcon } from './icons';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -7,7 +7,6 @@ import { Tooltip } from './Tooltip';
 
 type Pending =
   | { kind: 'note'; id: string; name: string; quickOpen?: boolean }
-  | { kind: 'folder'; id: string; name: string }
   | null;
 
 type PendingDirtyClose = { id: string; name: string } | null;
@@ -24,6 +23,7 @@ interface Props {
   onExpand: () => void;
   onCollapse?: () => void;
   onAddToVault: (note: Note) => void;
+  onManageVaults: () => void;
 }
 
 type Editing = { kind: 'note'; id: string } | null;
@@ -33,7 +33,11 @@ function fileBaseName(p: string): string {
   return name.replace(/\.(md|markdown|mdown|mkd)$/i, '') || name;
 }
 
-export function Sidebar({ api, collapsed, onExpand, onCollapse, onAddToVault }: Props) {
+function vaultBaseName(p: string): string {
+  return p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
+}
+
+export function Sidebar({ api, collapsed, onExpand, onCollapse, onAddToVault, onManageVaults }: Props) {
   const { folders, notes, recentFiles, activeId } = api;
   const [query, setQuery] = useState('');
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
@@ -41,8 +45,26 @@ export function Sidebar({ api, collapsed, onExpand, onCollapse, onAddToVault }: 
   const [pendingDelete, setPendingDelete] = useState<Pending>(null);
   const [pendingDirtyClose, setPendingDirtyClose] = useState<PendingDirtyClose>(null);
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState>(null);
+  const [vaultMenuOpen, setVaultMenuOpen] = useState(false);
+  const vaultMenuRef = useRef<HTMLDivElement>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!vaultMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (vaultMenuRef.current && !vaultMenuRef.current.contains(e.target as Node)) {
+        setVaultMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setVaultMenuOpen(false); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [vaultMenuOpen]);
 
   useEffect(() => {
     if (!ctxMenu) return;
@@ -79,9 +101,7 @@ export function Sidebar({ api, collapsed, onExpand, onCollapse, onAddToVault }: 
 
   const confirmDelete = () => {
     if (!pendingDelete) return;
-    if (pendingDelete.kind === 'folder') {
-      void api.removeFolder(pendingDelete.id);
-    } else if (pendingDelete.quickOpen) {
+    if (pendingDelete.quickOpen) {
       void api.closeLink(pendingDelete.id);
     } else {
       void api.removeNote(pendingDelete.id);
@@ -155,11 +175,20 @@ export function Sidebar({ api, collapsed, onExpand, onCollapse, onAddToVault }: 
       n.title.toLowerCase().includes(q) || (n.body && n.body.toLowerCase().includes(q)));
   }, [q, notes]);
 
+  const hasVault = topFolders.length > 0;
+
   if (collapsed) {
     return (
       <aside className="sidebar collapsed">
         <Tooltip tip="Expand sidebar"><button className="collapse-toggle" aria-label="Expand sidebar" onClick={onExpand}>☰</button></Tooltip>
-        <Tooltip tip="New note"><button className="rail-new" aria-label="New note" onClick={() => void api.newNote()}>+</button></Tooltip>
+        <Tooltip tip={hasVault ? 'New note' : 'Open a vault first'}>
+          <button
+            className="rail-new"
+            aria-label="New note"
+            disabled={!hasVault}
+            onClick={() => void api.newNote()}
+          >+</button>
+        </Tooltip>
         {topFolders.map(f => <Tooltip key={f.id} tip={f.name}><span className="rail-folder"><FolderIcon /></span></Tooltip>)}
       </aside>
     );
@@ -252,7 +281,6 @@ export function Sidebar({ api, collapsed, onExpand, onCollapse, onAddToVault }: 
     const open = !collapsedFolders.has(f.id);
     const subFolders = childFoldersByParent.get(f.id) ?? [];
     const kids = notesByFolder.get(f.id) ?? [];
-    const isRoot = depth === 0;
     const padStyle = depth > 0
       ? { paddingInlineStart: `${6 + depth * 14}px` }
       : undefined;
@@ -273,13 +301,6 @@ export function Sidebar({ api, collapsed, onExpand, onCollapse, onAddToVault }: 
             aria-label={`New note in ${f.name}`}
             onClick={e => { e.stopPropagation(); void api.newNote(f.id); }}
           >+</button>
-          {isRoot ? (
-            <button
-              className="row-del"
-              aria-label={`Close ${f.name}`}
-              onClick={e => { e.stopPropagation(); setPendingDelete({ kind: 'folder', id: f.id, name: f.name }); }}
-            >✕</button>
-          ) : null}
         </div>
         {open ? (
           <>
@@ -296,9 +317,11 @@ export function Sidebar({ api, collapsed, onExpand, onCollapse, onAddToVault }: 
   return (
     <aside className="sidebar">
       <div className="sb-head">
-        <button className="btn-new no-drag" onClick={() => void api.newNote()}>
-          <span className="plus">+</span> New Note
-        </button>
+        <Tooltip tip={hasVault ? undefined : 'Open a vault first'}>
+          <button className="btn-new no-drag" disabled={!hasVault} onClick={() => void api.newNote()}>
+            <span className="plus">+</span> New Note
+          </button>
+        </Tooltip>
         {onCollapse ? (
           <Tooltip tip="Collapse sidebar"><button className="collapse-toggle" aria-label="Collapse sidebar" onClick={onCollapse}>«</button></Tooltip>
         ) : null}
@@ -324,13 +347,92 @@ export function Sidebar({ api, collapsed, onExpand, onCollapse, onAddToVault }: 
           <>
             <div className="sec">
               Vault
-              <Tooltip tip="Open Vault…">
-                <button className="sec-add" aria-label="Open Vault" onClick={() => void api.openFolder()}>+</button>
-              </Tooltip>
+              <div className="vault-sec-wrap" ref={vaultMenuRef}>
+                <Tooltip tip="Switch or open a vault">
+                  <button
+                    type="button"
+                    className={`sec-switch${vaultMenuOpen ? ' on' : ''}`}
+                    aria-haspopup="true"
+                    aria-expanded={vaultMenuOpen}
+                    onClick={() => setVaultMenuOpen(o => !o)}
+                  >Switch ▾</button>
+                </Tooltip>
+                {vaultMenuOpen ? (
+                  <div className="vault-pop" role="menu">
+                    {api.recentVaults.map(v => {
+                      const isActive = Boolean(api.vaultPath && v.toLowerCase() === api.vaultPath.toLowerCase());
+                      const name = vaultBaseName(v);
+                      return (
+                        <div key={v} className="vault-pop-row">
+                          <Tooltip tip={v}>
+                            <button
+                              type="button"
+                              className="mi"
+                              role="menuitemradio"
+                              aria-checked={isActive}
+                              onClick={() => {
+                                setVaultMenuOpen(false);
+                                if (!isActive) void api.selectVault(v);
+                              }}
+                            >
+                              <span className="tick">{isActive ? '✓' : ''}</span>
+                              <span className="row-label">{name}</span>
+                            </button>
+                          </Tooltip>
+                          {!isActive ? (
+                            <Tooltip tip="Remove from list">
+                              <button
+                                type="button"
+                                className="vault-pop-rm"
+                                aria-label={`Remove ${name} from list`}
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  void api.removeRecentVault(v);
+                                }}
+                              >✕</button>
+                            </Tooltip>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                    {api.recentVaults.length > 0 ? <div className="msep" /> : null}
+                    <button
+                      type="button"
+                      className="mi"
+                      role="menuitem"
+                      onClick={() => { setVaultMenuOpen(false); void api.openFolder(); }}
+                    >Open Vault…</button>
+                    <button
+                      type="button"
+                      className="mi"
+                      role="menuitem"
+                      onClick={() => { setVaultMenuOpen(false); void api.newFolder(); }}
+                    >New Vault…</button>
+                    {api.recentVaults.length > 0 ? (
+                      <>
+                        <div className="msep" />
+                        <button
+                          type="button"
+                          className="mi"
+                          role="menuitem"
+                          onClick={() => { setVaultMenuOpen(false); onManageVaults(); }}
+                        >Manage Vaults…</button>
+                      </>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
             </div>
-            {topFolders.length > 0
+            {hasVault
               ? topFolders.map(f => folderBlock(f, 0))
-              : <div className="empty">No vault open</div>}
+              : (
+                <div className="vault-empty">
+                  <div className="empty">No vault open</div>
+                  <button type="button" className="vault-open-btn" onClick={() => void api.openFolder()}>
+                    Open Vault…
+                  </button>
+                </div>
+              )}
 
             {openFiles.length > 0 ? (
               <div>
@@ -425,14 +527,10 @@ export function Sidebar({ api, collapsed, onExpand, onCollapse, onAddToVault }: 
 
       {pendingDelete ? (
         <ConfirmDialog
-          title={
-            pendingDelete.kind === 'folder'
-              ? 'Close vault'
-              : (pendingDelete.quickOpen ? 'Close file' : 'Delete note')
-          }
-          confirmLabel={pendingDelete.kind === 'folder' || pendingDelete.quickOpen ? 'Close' : 'Delete'}
+          title={pendingDelete.quickOpen ? 'Close file' : 'Delete note'}
+          confirmLabel={pendingDelete.quickOpen ? 'Close' : 'Delete'}
           message={
-            pendingDelete.kind === 'folder' || pendingDelete.quickOpen
+            pendingDelete.quickOpen
               ? `Remove “${pendingDelete.name}” from EasyNote? The files stay on disk in their original location.`
               : `Move “${pendingDelete.name}” to the Recycle Bin?`
           }

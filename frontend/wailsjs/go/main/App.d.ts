@@ -49,6 +49,8 @@ export function ReadNote(arg1:string):Promise<vault.Note>;
 
 export function ReloadNote(arg1:string):Promise<vault.Note>;
 
+export function RemoveRecentVault(arg1:string):Promise<void>;
+
 export function RenameNote(arg1:string,arg2:string):Promise<vault.Note>;
 
 export function RenderMarkdown(arg1:string):Promise<string>;

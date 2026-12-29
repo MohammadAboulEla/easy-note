@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -26,5 +27,27 @@ func TestOnSecondInstanceLaunchQueuesBeforeStartup(t *testing.T) {
 	}
 	if len(app.session.List()) != 0 {
 		t.Fatalf("expected no files opened before startup, got %d", len(app.session.List()))
+	}
+}
+
+func TestAppVersionMatchesWailsJSON(t *testing.T) {
+	raw, err := os.ReadFile("wails.json")
+	if err != nil {
+		t.Fatalf("read wails.json: %v", err)
+	}
+	var cfg struct {
+		Info struct {
+			ProductVersion string `json:"productVersion"`
+		} `json:"info"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatalf("parse wails.json: %v", err)
+	}
+	got := NewApp().AppVersion()
+	if got.Version != cfg.Info.ProductVersion {
+		t.Fatalf("AppVersion().Version = %q, want %q", got.Version, cfg.Info.ProductVersion)
+	}
+	if got.Version != "1.1.0" {
+		t.Fatalf("AppVersion().Version = %q, want 1.1.0", got.Version)
 	}
 }

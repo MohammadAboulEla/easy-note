@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AddToVault, ClearRecentFiles, CloseLink, CreateNote, CreateSubfolder,
   DeleteNote, GetInitialNote, GetWorkspace, ListVaultDirs, MoveNote,
-  NewFolderOnDisk, OpenFile, OpenFilePath, OpenFolder, RenameNote, SelectVault,
+  NewFolderOnDisk, OpenFile, OpenFilePath, OpenFolder, RemoveRecentVault, RenameNote, SelectVault,
 } from '../../wailsjs/go/main/App';
 import { EventsOn } from '../../wailsjs/runtime/runtime';
 import { vault } from '../../wailsjs/go/models';
@@ -31,6 +31,7 @@ export interface WorkspaceApi {
   docs: Record<string, DocState>;
   vaultPath: string;
   recentFiles: string[];
+  recentVaults: string[];
   vaultCandidates: string[];
   activeId: string | null;
   activeNote: Note | null;
@@ -64,6 +65,7 @@ export interface WorkspaceApi {
   openFilePath: (path: string) => Promise<void>;
   clearRecentFiles: () => Promise<void>;
   selectVault: (dir: string) => Promise<void>;
+  removeRecentVault: (dir: string) => Promise<void>;
   listVaultDirs: () => Promise<VaultDir[]>;
   addToVault: (sourceId: string, destDir: string, move: boolean) => Promise<Note>;
   closeLink: (id: string) => Promise<void>;
@@ -74,6 +76,7 @@ export function useWorkspace(): WorkspaceApi {
   const [rawNotes, setRawNotes] = useState<Note[]>([]);
   const [vaultPath, setVaultPath] = useState('');
   const [recentFiles, setRecentFiles] = useState<string[]>([]);
+  const [recentVaults, setRecentVaults] = useState<string[]>([]);
   const [vaultCandidates, setVaultCandidates] = useState<string[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [freshNoteId, setFreshNoteId] = useState<string | null>(null);
@@ -133,6 +136,7 @@ export function useWorkspace(): WorkspaceApi {
     setFolders(ws.folders ?? []);
     setVaultPath(ws.vaultPath ?? '');
     setRecentFiles(ws.recentFiles ?? []);
+    setRecentVaults(ws.recentVaults ?? []);
     setVaultCandidates(ws.vaultCandidates ?? []);
     rawNotesRef.current = nextNotes;
     setRawNotes(nextNotes);
@@ -156,9 +160,11 @@ export function useWorkspace(): WorkspaceApi {
   }, [activeId, getDoc, loadDoc]);
 
   const openFolder = useCallback(async () => {
+    const results = await saveAllVault();
+    if (results.some(r => r.status === 'conflict' || r.status === 'error')) return;
     const dir = await OpenFolder();
     if (dir) await reload();
-  }, [reload]);
+  }, [reload, saveAllVault]);
 
   const openFile = useCallback(async () => {
     try {
@@ -185,8 +191,24 @@ export function useWorkspace(): WorkspaceApi {
   }, []);
 
   const selectVault = useCallback(async (dir: string) => {
-    await SelectVault(dir);
-    await reload();
+    const results = await saveAllVault();
+    if (results.some(r => r.status === 'conflict' || r.status === 'error')) return;
+    try {
+      await SelectVault(dir);
+      await reload();
+    } catch (err) {
+      setOpenError(extractErrorMessage(err));
+      await reload();
+    }
+  }, [reload, saveAllVault]);
+
+  const removeRecentVault = useCallback(async (dir: string) => {
+    try {
+      await RemoveRecentVault(dir);
+      await reload();
+    } catch (err) {
+      setOpenError(extractErrorMessage(err));
+    }
   }, [reload]);
 
   const listVaultDirs = useCallback(async (): Promise<VaultDir[]> => {
@@ -231,9 +253,11 @@ export function useWorkspace(): WorkspaceApi {
   }, [registerNote]);
 
   const newFolder = useCallback(async (name = 'EasyNote') => {
+    const results = await saveAllVault();
+    if (results.some(r => r.status === 'conflict' || r.status === 'error')) return;
     const id = await NewFolderOnDisk(name);
     if (id) await reload();
-  }, [reload]);
+  }, [reload, saveAllVault]);
 
   const newSubfolder = useCallback(async (parentFolderId: string, name = 'New Folder') => {
     try {
@@ -351,6 +375,7 @@ export function useWorkspace(): WorkspaceApi {
     docs,
     vaultPath,
     recentFiles,
+    recentVaults,
     vaultCandidates,
     activeId,
     activeNote,
@@ -384,6 +409,7 @@ export function useWorkspace(): WorkspaceApi {
     openFilePath,
     clearRecentFiles,
     selectVault,
+    removeRecentVault,
     listVaultDirs,
     addToVault,
     closeLink,
