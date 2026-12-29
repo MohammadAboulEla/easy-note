@@ -1,0 +1,33 @@
+# Wails & Go build artifacts
+build/bin/
+frontend/dist/
+frontend/package.json.md5
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Node / Vite
+node_modules/
+.vite/
+*.tsbuildinfo
+
+# Local secrets & environment
+.env
+.env.*
+!.env.example
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Local agent tooling
+.claude/
+.agents/

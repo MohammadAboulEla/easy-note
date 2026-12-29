@@ -1,0 +1,18 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "EasyNote",
+  "outputfilename": "EasyNote",
+  "frontend:install": "npm install",
+  "frontend:build": "npm run build",
+  "frontend:dev:watcher": "npm run dev",
+  "frontend:dev:serverUrl": "auto",
+  "author": {
+    "name": "Makadi",
+    "email": "rendreal@hotmail.com"
+  },
+  "info": {
+    "productName": "EasyNote",
+    "productVersion": "1.0.0",
+    "comments": "A minimalist, markdown-first notebook with built-in AI editing."
+  }
+}

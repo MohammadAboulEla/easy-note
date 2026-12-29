@@ -1,0 +1,690 @@
+/* ===========================================================================
+   EasyNote — component styles (ported from the wireframe design).
+   Tokens live in theme.css; this file only references var(--token).
+   Sections are added milestone by milestone.
+   =========================================================================== */
+
+/* ---------- M0: shell foundation ---------- */
+
+/* Frameless drag region helper — apply to chrome that should move the window. */
+.drag { --wails-draggable: drag; }
+.no-drag { --wails-draggable: no-drag; }
+
+/* Temporary M0 placeholder (replaced by real shell in later milestones). */
+.placeholder {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  text-align: center;
+  background: var(--paper);
+}
+.placeholder .logo-mark {
+  width: 64px; height: 64px; border-radius: 16px;
+  background: var(--accent); color: #fff;
+  font-family: var(--hand); font-size: 34px;
+  display: grid; place-items: center;
+  box-shadow: 0 12px 30px -12px var(--accent);
+}
+.placeholder h1 { margin: 4px 0 0; font-size: 26px; letter-spacing: .2px; }
+.placeholder p { margin: 0; color: var(--ink-soft); font-size: 14px; }
+
+/* ---------- M1: window shell ---------- */
+
+/* Title bar — pinned LTR even in RTL mode (per design). */
+.titlebar {
+  display: flex; align-items: center; gap: 8px;
+  height: 34px; padding: 0 4px 0 12px;
+  background: var(--chrome); border-bottom: 1px solid var(--stroke);
+  direction: ltr;
+}
+.titlebar .appicon { width: 24px; height: 24px; border-radius: 4px; object-fit: contain; flex: none; -webkit-user-drag: none; user-select: none; }
+.titlebar .title { font-size: 12px; color: var(--ink-soft); font-weight: 700; }
+.titlebar .wctrl { margin-left: auto; display: flex; gap: 2px; }
+.titlebar .wc {
+  width: 36px; height: 26px; border: 0; background: transparent; color: var(--ink-soft);
+  font-size: 12px; border-radius: 5px; display: grid; place-items: center;
+}
+.titlebar .wc:hover { background: var(--fill); color: var(--ink); }
+.titlebar .wc.x:hover { background: #e5484d; color: #fff; }
+
+/* Menu bar + dropdowns */
+.menubar {
+  position: relative; z-index: 20;
+  direction: ltr;
+  display: flex; align-items: stretch; gap: 2px;
+  padding: 3px 8px; background: var(--chrome-2); border-bottom: 1px solid var(--stroke);
+}
+.menu { position: relative; display: flex; }
+.mb {
+  border: 0; background: transparent; color: var(--ink-soft);
+  padding: 4px 9px; border-radius: 5px; font-size: 12px;
+}
+.mb:hover, .mb.on { background: var(--fill); color: var(--ink); }
+.menu-pop {
+  position: absolute; top: calc(100% + 4px); left: 0; min-width: 210px;
+  background: var(--win); border: 1.5px solid var(--stroke); border-radius: 9px;
+  box-shadow: 0 18px 40px -16px rgba(0,0,0,.5);
+  padding: 5px; z-index: 30; display: flex; flex-direction: column; gap: 1px;
+}
+/* menubar is forced LTR, so its dropdowns always anchor to the left edge —
+   scope the RTL flip away from anything inside .menubar */
+[dir="rtl"] :not(.menubar) > .menu > .menu-pop { left: auto; right: 0; }
+.mi {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  border: 0; background: transparent; color: var(--ink);
+  font-size: 12.5px; text-align: start; padding: 7px 9px; border-radius: 6px;
+}
+.mi:hover:not(:disabled) { background: var(--accent-soft); }
+.mi:disabled { color: var(--ink-soft); opacity: .5; cursor: default; }
+.mi .accel { margin-left: auto; color: var(--ink-soft); font-size: 11px; }
+.mi .tick { width: 14px; color: var(--accent); flex: none; }
+.msep { height: 1px; background: var(--stroke); margin: 4px 6px; }
+.menu-pop .grp-label {
+  font-size: 10px; text-transform: uppercase; letter-spacing: .1em;
+  color: var(--ink-soft); padding: 6px 9px 3px;
+}
+.menu-pop .swatch-row { display: flex; gap: 6px; padding: 6px 9px 4px; }
+.menu-pop .swatch-row button {
+  width: 18px; height: 18px; border-radius: 50%; border: 2px solid transparent; padding: 0;
+}
+.menu-pop .swatch-row button[aria-pressed="true"] {
+  border-color: var(--ink); box-shadow: 0 0 0 2px var(--win), 0 0 0 3px currentColor;
+}
+
+/* Status bar */
+.statusbar {
+  display: flex; align-items: center; gap: 16px; height: 26px; padding: 0 12px;
+  background: var(--chrome); border-top: 1px solid var(--stroke);
+  font-size: 11px; color: var(--ink-soft);
+}
+.statusbar .sb-accent { color: var(--accent); font-weight: 700; }
+.statusbar .right { margin-left: auto; display: flex; gap: 14px; }
+[dir="rtl"] .statusbar .right { margin-left: 0; margin-right: auto; }
+
+/* ---------- M2: sidebar + notes tree ---------- */
+.sidebar {
+  width: 230px; flex: 0 0 230px; min-height: 0;
+  background: var(--chrome-2); border-right: 1px solid var(--stroke);
+  padding: 10px; display: flex; flex-direction: column; gap: 10px;
+}
+[dir="rtl"] .sidebar { border-right: 0; border-left: 1px solid var(--stroke); }
+.sidebar.collapsed {
+  width: 46px; flex-basis: 46px; align-items: center; gap: 8px; padding: 10px 0;
+}
+.sidebar.collapsed .ic.f { width: 18px; height: 16px; }
+
+.collapse-toggle, .rail-new {
+  width: 28px; height: 28px; border-radius: 6px; border: 1.5px solid var(--stroke);
+  background: var(--win); color: var(--ink-soft); font-size: 14px; flex: none;
+}
+.rail-new { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+.sb-head { display: flex; align-items: center; gap: 8px; flex: none; }
+.sb-head .btn-new { flex: 1; }
+.sb-head .collapse-toggle { width: 32px; height: 32px; }
+
+.btn-new {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  height: 32px; border-radius: 6px; background: var(--accent); color: #fff;
+  font-weight: 700; font-size: 12.5px; border: 0; flex: none;
+}
+.btn-new .plus { font-size: 15px; }
+
+.search {
+  display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; flex: none;
+  background: var(--win); border: 1.5px solid var(--stroke); border-radius: 6px;
+  color: var(--ink-soft);
+}
+.search .mag {
+  width: 11px; height: 11px; border: 1.6px solid currentColor; border-radius: 50%;
+  position: relative; flex: none;
+}
+.search .mag::after {
+  content: ""; position: absolute; width: 5px; height: 1.6px; background: currentColor;
+  right: -3px; bottom: 0; transform: rotate(45deg);
+}
+.search-input {
+  border: 0; background: transparent; color: var(--ink); font-size: 12px;
+  width: 100%; outline: none;
+}
+.search-input::placeholder { color: var(--ink-soft); }
+
+.tree { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }
+.tree .sec {
+  display: flex; align-items: center; font-size: 10px; text-transform: uppercase;
+  letter-spacing: .1em; color: var(--ink-soft); margin: 10px 2px 3px;
+}
+.tree .sec .sec-add {
+  margin-left: auto; border: 0; background: transparent; color: var(--ink-soft);
+  font-size: 14px; line-height: 1; padding: 0 4px; border-radius: 4px;
+}
+[dir="rtl"] .tree .sec .sec-add { margin-left: 0; margin-right: auto; }
+.tree .sec .sec-add:hover { background: var(--fill); color: var(--ink); }
+.tree .empty { color: var(--ink-soft); padding: 6px 8px; font-style: italic; }
+
+.folder, .note-item {
+  display: flex; align-items: center; gap: 6px; padding: 5px 6px; border-radius: 5px;
+  color: var(--ink); cursor: default;
+}
+.folder .tri { font-size: 12px; color: var(--ink-soft); width: 14px; text-align: center; flex: none; }
+.note-item { padding-left: 26px; color: var(--ink-soft); }
+.note-item.flat { padding-left: 8px; }
+[dir="rtl"] .note-item { padding-left: 6px; padding-right: 26px; }
+[dir="rtl"] .note-item.flat { padding-right: 8px; }
+.note-item.active { background: var(--accent-soft); color: var(--ink); }
+.folder:hover, .note-item:hover { background: var(--fill); }
+.note-item.active:hover { background: var(--accent-soft); }
+.note-item[draggable="true"] { cursor: grab; }
+.note-item.dragging { opacity: 0.45; }
+/* Drop targets: a folder header or the Unfiled section being hovered while dragging. */
+.folder.drop-target { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.drop-target > .sec { color: var(--accent); }
+
+.ic { width: 13px; height: 13px; border: 1.5px solid var(--ink-soft); border-radius: 3px; flex: none; }
+.ic.f { border-radius: 2px 4px 4px 4px; }
+.folder-ic { flex: none; color: var(--ink-soft); }
+.folder:hover .folder-ic { color: var(--ink); }
+.rail-folder { display: grid; place-items: center; color: var(--ink-soft); }
+.rail-item.on .folder-ic { color: var(--accent); }
+
+.row-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-ic-wrap { display: inline-flex; flex: none; }
+
+/* ---- Custom tooltip ----
+   Rendered to document.body via a portal (see components/Tooltip.tsx) so it
+   escapes the sidebar's overflow:auto clipping. App-styled with theme tokens +
+   the UI font; tracks light/dark. .tooltip-bubble is positioned inline by JS. */
+.tooltip-bubble {
+  position: fixed; z-index: 1000; pointer-events: none;
+  max-width: 420px; width: max-content;
+  padding: 5px 9px; border-radius: 7px;
+  background: var(--ink); color: var(--paper);
+  font-family: var(--ui); font-size: 11.5px; font-weight: 600; line-height: 1.35;
+  white-space: normal; word-break: break-all; direction: ltr;
+  box-shadow: 0 6px 18px -8px rgba(0,0,0,.5);
+  animation: tip-in .12s ease both;
+}
+.tooltip-bubble::after { /* arrow pointing up at the anchor */
+  content: ""; position: absolute; bottom: 100%; left: var(--tip-arrow, 50%);
+  transform: translateX(-50%);
+  border: 5px solid transparent; border-bottom-color: var(--ink);
+}
+@keyframes tip-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+.row-del, .row-add {
+  border: 0; background: transparent; color: var(--ink-soft); font-size: 11px;
+  padding: 2px 5px; border-radius: 4px; opacity: 0; flex: none;
+}
+.folder:hover .row-del, .folder:hover .row-add,
+.note-item:hover .row-del { opacity: .8; }
+.row-del:hover { background: #e5484d; color: #fff; opacity: 1; }
+.row-add:hover { background: var(--accent); color: #fff; opacity: 1; }
+
+.rename-input {
+  flex: 1; min-width: 0; border: 1.5px solid var(--accent); border-radius: 4px;
+  background: var(--win); color: var(--ink); font: inherit; padding: 1px 5px; outline: none;
+}
+
+/* editor column */
+.editor { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--win); }
+.editor-empty { flex: 1; display: grid; place-items: center; color: var(--ink-soft); font-size: 13px; }
+
+/* ---------- M3: format bar, raw input, preview ---------- */
+.fmtbar {
+  display: flex; align-items: center; gap: 4px; padding: 6px 10px; flex: none;
+  border-bottom: 1px solid var(--stroke); background: var(--win);
+}
+.fmtbar .fb {
+  min-width: 26px; height: 24px; padding: 0 5px; border: 1px solid var(--stroke);
+  border-radius: 4px; background: var(--win); color: var(--ink-soft);
+  font-size: 11.5px; display: grid; place-items: center;
+}
+.fmtbar .fb:hover { background: var(--fill); color: var(--ink); }
+.fmtbar .sp { flex: 1; }
+.fmtbar .seg-sm {
+  display: flex; border: 1.5px solid var(--stroke); border-radius: 6px; overflow: hidden; font-size: 11px;
+}
+.fmtbar .seg-sm button { padding: 5px 12px; color: var(--ink-soft); border: 0; background: transparent; }
+.fmtbar .seg-sm button.on { background: var(--accent); color: #fff; }
+
+/* Wrapper around the writing surface + preview. In single-view modes it's a
+   transparent passthrough; in split it lays both panes side by side. */
+.editor-single, .editor-split { flex: 1; min-height: 0; display: flex; min-width: 0; }
+.editor-split > .editor-area, .editor-split > .preview { flex: 1 1 50%; min-width: 0; }
+/* Draggable divider between the two split panes. Replaces the static preview
+   border; widens its hit area on hover. */
+.split-divider {
+  flex: 0 0 5px; align-self: stretch; cursor: col-resize; background: var(--stroke);
+  position: relative; z-index: 1; touch-action: none;
+}
+.split-divider:hover, .split-divider:active { background: var(--accent); }
+
+.editor-area { flex: 1; min-height: 0; position: relative; display: flex; background: var(--reading-bg); }
+/* The writing surface honors the same reading-area settings as the preview:
+   font family/size/line-spacing, page background, and content width. */
+.md-input, .md-highlight {
+  font-family: var(--editor-font); font-size: var(--reading-size); line-height: var(--reading-leading);
+  padding: 28px max(32px, calc((100% - var(--reading-width)) / 2));
+  box-sizing: border-box; margin: 0; border: 0; tab-size: 2;
+  white-space: pre-wrap; word-wrap: break-word; overflow-wrap: break-word;
+  overflow-y: auto; overflow-x: hidden;
+}
+.md-highlight {
+  position: absolute; inset: 0; pointer-events: none; z-index: 0;
+  color: var(--reading-ink); user-select: none;
+}
+.md-input {
+  /* Full-width so the textarea's own scrollbar sits at the window edge. The
+     reading column is centered via symmetric padding, not by shrinking the
+     element (which would float the scrollbar mid-window). */
+  position: relative; z-index: 1; flex: 1; min-height: 0; width: 100%;
+  outline: none; resize: none; background: transparent;
+  color: transparent; caret-color: var(--reading-ink); user-select: text;
+}
+.md-input::placeholder { color: var(--ink-soft); }
+.md-input::selection { background: color-mix(in oklch, var(--accent) 28%, transparent); color: transparent; }
+.md-input[dir="rtl"], .md-highlight[dir="rtl"] { text-align: right; }
+
+/* Edit-mode markdown syntax tokens — color (and underline/strikethrough) only;
+   never change font metrics so caret stays aligned 1:1 with the textarea. */
+.md-heading   { color: var(--md-heading); }
+.md-bold      { color: var(--md-bold); }
+.md-italic    { color: var(--md-italic); }
+.md-code      { color: var(--md-code); }
+.md-punct     { color: var(--md-punct); }
+.md-list      { color: var(--md-list); }
+.md-link-text { color: var(--md-link-text); }
+.md-link-url  { color: var(--md-link-url); text-decoration: underline; }
+.md-html-tag  { color: var(--md-html-tag); }
+.md-html-attr { color: var(--md-html-attr); }
+.md-html-val  { color: var(--md-html-val); }
+.md-quote     { color: var(--md-quote); }
+.md-strike    { color: var(--md-strike); text-decoration: line-through; }
+.md-comment   { color: var(--md-comment); }
+
+/* ---------- M4: AI tweak overlay ---------- */
+.ai-layer { position: absolute; z-index: 30; }
+/* Lift the bubble a full line-height above the click point so it clears the
+   selected line instead of covering it (the anchor y is the mouse-release
+   position, which falls mid-line). */
+.ai-layer[data-phase="bubble"] { transform: translate(-50%, calc(-100% - 1.6em - 10px)); }
+.ai-layer[data-phase="prompt"],
+.ai-layer[data-phase="loading"],
+.ai-layer[data-phase="diff"],
+.ai-layer[data-phase="error"] { transform: translate(-50%, 12px); }
+/* "Flip above" mode: the popups (Ask / loading / diff / error) render above
+   the click instead of below. Mirrors the bubble's upward translation. */
+.ai-layer[data-above="true"][data-phase="prompt"],
+.ai-layer[data-above="true"][data-phase="loading"],
+.ai-layer[data-above="true"][data-phase="diff"],
+.ai-layer[data-above="true"][data-phase="error"] { transform: translate(-50%, calc(-100% - 12px)); }
+/* Pinned mode: anchor the overlay to the bottom-center of the editor area
+   instead of the click point. The Editor sets data-fixed="true" and passes
+   inline `left:50%` + `bottom:14px`; we just kill the per-phase vertical
+   shift so the bubble and popups all sit on the same line. */
+.ai-layer[data-fixed="true"] { transform: translateX(-50%); }
+.ai-layer[data-fixed="true"][data-phase="bubble"] { transform: translate(-50%, 0); }
+
+.bubble {
+  display: flex; gap: 3px; align-items: center; padding: 6px;
+  background: var(--ai-bubble-bg); color: var(--ai-bubble-ink); border-radius: 9px;
+  border: 1px solid color-mix(in oklch, var(--ai-bubble-ink) 16%, transparent);
+  box-shadow: 0 6px 16px -8px rgba(0,0,0,.35); white-space: nowrap;
+}
+.bubble::after {
+  content: ""; position: absolute; bottom: -6px;
+  /* Track the click x-position; falls back to bubble center when --arrow-x
+     is unset (e.g. fixed mode, where the bubble is centered on the editor). */
+  left: var(--arrow-x, 50%); margin-left: -6px;
+  width: 12px; height: 12px; background: var(--ai-bubble-bg); transform: rotate(45deg);
+  /* Rotated 45°, the right + bottom CSS edges become the two outward-facing
+     faces of the tip — border only those so it matches the bubble's outline. */
+  border-right: 1px solid color-mix(in oklch, var(--ai-bubble-ink) 16%, transparent);
+  border-bottom: 1px solid color-mix(in oklch, var(--ai-bubble-ink) 16%, transparent);
+}
+/* Fixed mode pins the bubble to the bottom of the editor, so the arrow
+   should point UP toward the content instead of down off-screen. The
+   outward-facing edges of the rotated square flip from right/bottom to
+   left/top. */
+.ai-layer[data-fixed="true"] .bubble::after {
+  top: -6px; bottom: auto;
+  border-right: 0; border-bottom: 0;
+  border-left: 1px solid color-mix(in oklch, var(--ai-bubble-ink) 16%, transparent);
+  border-top: 1px solid color-mix(in oklch, var(--ai-bubble-ink) 16%, transparent);
+}
+.ai-dot {
+  width: 16px; height: 16px; border-radius: 50%; background: var(--accent);
+  display: grid; place-items: center; font-size: 9px; color: #fff; flex: none; margin: 0 4px 0 2px;
+}
+.ai-dot.err { background: #e5484d; font-weight: 700; }
+.bubble .b {
+  border: 0; background: transparent; color: var(--ai-bubble-ink); font-weight: 700;
+  font-size: 11.5px; padding: 5px 9px; border-radius: 6px;
+}
+/* Hover/divider tint from the ink color so they read on both the dark and the
+   light bubble backgrounds. */
+.bubble .b:hover { background: color-mix(in oklch, var(--ai-bubble-ink) 16%, transparent); }
+.bubble .div { width: 1px; height: 16px; background: color-mix(in oklch, var(--ai-bubble-ink) 22%, transparent); }
+
+.ai-pop {
+  width: 300px; background: var(--win); border: 1.5px solid var(--accent-line);
+  border-radius: 11px; padding: 12px; box-shadow: 0 18px 40px -14px rgba(0,0,0,.5);
+}
+.ai-pop.wide { width: 360px; }
+.ai-pop .row1 { display: flex; align-items: center; gap: 7px; margin-bottom: 9px; }
+.ai-pop .row1 b { font-size: 12.5px; }
+.prompt-input {
+  width: 100%; height: 34px; border: 1.5px solid var(--stroke); border-radius: 7px;
+  padding: 0 10px; font-size: 13px; color: var(--ink); background: var(--paper); outline: none;
+  font-family: var(--ui);
+}
+.prompt-input:focus { border-color: var(--accent); }
+.ai-pop .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 9px; }
+.ai-pop .chips .c {
+  font-size: 11px; padding: 4px 9px; border: 1.5px solid var(--stroke);
+  border-radius: 20px; color: var(--ink); background: transparent;
+}
+.ai-pop .chips .c:hover { border-color: var(--accent-line); }
+.ai-pop .chips .c.accent { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); font-weight: 700; }
+
+.ai-diff { font-size: 12.5px; line-height: 1.6; display: flex; flex-direction: column; gap: 10px; max-height: 240px; overflow: auto; }
+.ai-diff .old { color: var(--ink-soft); text-decoration: line-through; opacity: .7; }
+.ai-diff .new { background: var(--accent-soft); border-radius: 5px; padding: 4px 6px; color: var(--ink); }
+.ai-err { font-size: 12px; color: #e5484d; line-height: 1.5; }
+
+.ai-pop .actions { display: flex; gap: 7px; margin-top: 11px; }
+.ai-pop .actions .ok {
+  background: var(--accent); color: #fff; border: 0; border-radius: 6px;
+  padding: 6px 13px; font-weight: 700; font-size: 11.5px;
+}
+.ai-pop .actions .no {
+  background: transparent; color: var(--ink-soft); border: 1.5px solid var(--stroke);
+  border-radius: 6px; padding: 6px 13px; font-weight: 700; font-size: 11.5px;
+}
+
+.ai-spinner { display: flex; gap: 5px; padding: 4px 2px 2px; }
+.ai-spinner span {
+  width: 7px; height: 7px; border-radius: 50%; background: var(--accent);
+  animation: ai-bounce 1s infinite ease-in-out both;
+}
+.ai-spinner span:nth-child(2) { animation-delay: .15s; }
+.ai-spinner span:nth-child(3) { animation-delay: .3s; }
+@keyframes ai-bounce { 0%, 80%, 100% { opacity: .25; transform: scale(.8); } 40% { opacity: 1; transform: scale(1); } }
+
+/* ---------- M5: dialogs (settings) ---------- */
+.modal-scrim {
+  position: fixed; inset: 0; z-index: 100; display: grid; place-items: center;
+  background: rgba(0,0,0,.42); padding: 24px;
+}
+.dlg {
+  width: 100%; max-width: 480px; max-height: calc(100vh - 60px); overflow: hidden;
+  background: var(--win); border: 1.5px solid var(--stroke-strong); border-radius: 12px;
+  box-shadow: 0 24px 60px -20px rgba(0,0,0,.55); display: flex; flex-direction: column;
+}
+.dlg-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--stroke); flex: none; }
+.dlg-head .appicon { width: 16px; height: 16px; border-radius: 4px; }
+.dlg-head h3 { margin: 0; font-size: 15px; }
+.dlg-head .x { margin-left: auto; border: 0; background: transparent; color: var(--ink-soft); font-size: 14px; padding: 4px 8px; border-radius: 6px; }
+.dlg-head .x:hover { background: var(--fill); color: var(--ink); }
+[dir="rtl"] .dlg-head .x { margin-left: 0; margin-right: auto; }
+
+.dlg-nav { display: flex; gap: 4px; padding: 10px 16px 0; flex: none; }
+.dlg-nav button { border: 0; background: transparent; font-size: 12px; padding: 6px 11px; border-radius: 6px 6px 0 0; color: var(--ink-soft); }
+.dlg-nav button.on { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+
+.dlg-body { padding: 16px; display: flex; flex-direction: column; gap: 16px; overflow: auto; }
+
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field > label { font-size: 12px; font-weight: 700; color: var(--ink); }
+.field .desc { font-size: 11px; color: var(--ink-soft); margin-top: -2px; }
+.input {
+  height: 34px; border: 1.5px solid var(--stroke); border-radius: 7px; background: var(--paper);
+  padding: 0 10px; font-size: 12px; color: var(--ink); width: 100%; outline: none;
+}
+.input:focus { border-color: var(--accent); }
+.input.mono { font-family: var(--mono); letter-spacing: .02em; }
+.input.area { height: auto; padding: 8px 10px; line-height: 1.5; resize: vertical; font-family: var(--ui); }
+
+/* AI tab — custom command editor + system-message preview */
+.cmd-row { display: flex; gap: 7px; align-items: center; }
+.cmd-row .input { flex: 1; }
+.cmd-row .input:first-child { flex: 0 0 34%; }
+.row-del-btn {
+  border: 1.5px solid var(--stroke); background: transparent; color: var(--ink-soft);
+  border-radius: 6px; padding: 0 9px; height: 34px; flex: none; font-size: 12px;
+}
+.row-del-btn:hover { background: #e5484d; color: #fff; border-color: #e5484d; }
+.cmd-actions { display: flex; gap: 8px; }
+.cmd-actions .ghost {
+  border: 1.5px solid var(--stroke); background: transparent; color: var(--ink);
+  border-radius: 7px; padding: 7px 12px; font-weight: 700; font-size: 12px;
+}
+.sys-preview {
+  font-size: 12px; line-height: 1.55; color: var(--ink-soft); background: var(--fill);
+  border: 1px solid var(--stroke); border-radius: 8px; padding: 10px 12px; user-select: text;
+}
+select.select-input { appearance: auto; cursor: pointer; padding-right: 6px; }
+select.select-input option { background: var(--win); color: var(--ink); }
+.input-wrap { position: relative; display: flex; }
+.input-wrap .reveal {
+  position: absolute; top: 50%; transform: translateY(-50%); right: 6px;
+  border: 0; background: var(--fill); color: var(--ink-soft); font-size: 11px; font-weight: 700;
+  padding: 4px 8px; border-radius: 5px;
+}
+[dir="rtl"] .input-wrap .reveal { right: auto; left: 6px; }
+
+.fieldset { border: 1.5px solid var(--stroke); border-radius: 9px; padding: 13px; display: flex; flex-direction: column; gap: 13px; }
+.fieldset > .legend { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: var(--accent); font-weight: 700; }
+
+.theme-swatches { display: flex; gap: 9px; flex-wrap: wrap; }
+.theme-swatches .sw { width: 30px; height: 30px; border-radius: 8px; border: 2px solid var(--stroke); cursor: pointer; }
+.theme-swatches .sw.auto { display: grid; place-items: center; font-weight: 700; font-size: 13px; background: var(--paper); }
+.theme-swatches .sw.on { border-color: var(--ink); box-shadow: 0 0 0 2px var(--win), 0 0 0 3.5px currentColor; }
+
+.opt-row { display: flex; gap: 8px; }
+.opt { flex: 1; border: 1.5px solid var(--stroke); border-radius: 8px; padding: 9px; text-align: center; font-size: 11.5px; color: var(--ink-soft); cursor: pointer; }
+.opt.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.opt .prev { height: 22px; border-radius: 4px; margin-bottom: 6px; }
+
+.slider-row { display: flex; align-items: center; gap: 10px; }
+.range { flex: 1; accent-color: var(--accent); height: 5px; }
+.slider-row .val { font-size: 11.5px; color: var(--ink); min-width: 42px; text-align: end; font-variant-numeric: tabular-nums; }
+
+.toggle { width: 38px; height: 21px; border-radius: 20px; background: var(--accent); position: relative; border: 0; flex: none; cursor: pointer; }
+.toggle.off { background: var(--fill-2); }
+.toggle::after { content: ""; position: absolute; top: 2.5px; width: 16px; height: 16px; border-radius: 50%; background: #fff; left: 19px; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: left .15s; }
+.toggle.off::after { left: 2.5px; }
+.row-between { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.row-between .lbl { font-size: 12.5px; font-weight: 700; }
+.row-between .sub { font-size: 11px; color: var(--ink-soft); }
+
+.checkbox-row { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
+.checkbox-row input { width: 16px; height: 16px; margin-top: 2px; accent-color: var(--accent); flex: none; }
+.checkbox-row .lbl { display: block; font-size: 12.5px; font-weight: 700; color: var(--ink); }
+.checkbox-row .sub { display: block; font-size: 11px; color: var(--ink-soft); margin-top: 1px; }
+.field .desc code { font-family: var(--mono); font-size: .92em; background: var(--fill); padding: 0 4px; border-radius: 4px; }
+
+.test-line { font-size: 12px; padding: 8px 10px; border-radius: 7px; }
+.test-line.testing { background: var(--fill); color: var(--ink-soft); }
+.test-line.ok { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.test-line.err { background: rgba(229,72,77,.14); color: #e5484d; }
+
+.placeholder-tab { color: var(--ink-soft); font-size: 12.5px; display: flex; flex-direction: column; gap: 8px; }
+.placeholder-tab .kv { display: flex; justify-content: space-between; align-items: center; }
+.placeholder-tab kbd {
+  font-family: var(--mono); font-size: 11px; background: var(--fill); border: 1px solid var(--stroke);
+  border-radius: 5px; padding: 2px 7px; color: var(--ink);
+}
+
+.dlg-foot { display: flex; gap: 8px; padding: 13px 16px; border-top: 1px solid var(--stroke); justify-content: space-between; align-items: center; flex: none; }
+.dlg-foot .ghost { border: 1.5px solid var(--stroke); background: transparent; color: var(--ink); border-radius: 7px; padding: 8px 15px; font-weight: 700; font-size: 12px; }
+.dlg-foot .ghost:disabled { opacity: .5; }
+.dlg-foot .solid { border: 0; background: var(--accent); color: #fff; border-radius: 7px; padding: 8px 16px; font-weight: 700; font-size: 12px; margin-left: auto; }
+[dir="rtl"] .dlg-foot .solid { margin-left: 0; margin-right: auto; }
+.dlg-foot .danger { border: 0; background: #d64545; color: #fff; border-radius: 7px; padding: 8px 16px; font-weight: 700; font-size: 12px; margin-left: auto; }
+.dlg-foot .danger:hover { background: #c23a3a; }
+[dir="rtl"] .dlg-foot .danger { margin-left: 0; margin-right: auto; }
+
+.confirm-dlg { max-width: 400px; }
+.confirm-body { padding: 18px 16px 4px; }
+.confirm-body p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ink); }
+
+/* ---------- M6: three-pane, focus, about ---------- */
+.rail {
+  width: 50px; flex: 0 0 50px; background: var(--chrome); border-right: 1px solid var(--stroke);
+  display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 0;
+}
+[dir="rtl"] .rail { border-right: 0; border-left: 1px solid var(--stroke); }
+.rail-item {
+  width: 32px; height: 32px; border-radius: 8px; border: 1.5px solid transparent;
+  background: transparent; color: var(--ink-soft); font-size: 15px; display: grid; place-items: center;
+}
+.rail-item:hover { background: var(--fill); }
+.rail-item.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+
+.note-list {
+  width: 250px; flex: 0 0 250px; background: var(--chrome-2); border-right: 1px solid var(--stroke);
+  display: flex; flex-direction: column; padding: 10px; gap: 10px; min-height: 0;
+}
+[dir="rtl"] .note-list { border-right: 0; border-left: 1px solid var(--stroke); }
+.nl-scroll { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 3px; }
+.nl-item { padding: 8px 10px; border-radius: 7px; cursor: default; border: 1.5px solid transparent; }
+.nl-item:hover { background: var(--fill); }
+.nl-item.active { background: var(--accent-soft); border-color: var(--accent-line); }
+.nl-title { font-size: 12.5px; font-weight: 700; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nl-snippet { font-size: 11px; color: var(--ink-soft); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-list .empty { color: var(--ink-soft); font-style: italic; padding: 6px 4px; font-size: 12px; }
+
+.focus-exit {
+  position: absolute; top: 44px; left: 14px; z-index: 5;
+  border: 1.5px solid var(--stroke); background: var(--win); color: var(--ink-soft);
+  border-radius: 7px; padding: 5px 11px; font-size: 12px; font-weight: 700; opacity: .55;
+}
+.focus-exit:hover { opacity: 1; color: var(--ink); }
+[dir="rtl"] .focus-exit { left: auto; right: 14px; }
+.app-body { position: relative; }
+
+/* Focus mode: the editor is the only body child — fill the window edge-to-edge,
+   editable, with no chrome but the format bar. Extra top padding clears the
+   floating Exit-focus button. */
+.editor.focus { flex: 1; min-height: 0; }
+.editor.focus .editor-area, .editor.focus .preview { flex: 1; min-height: 0; }
+.editor.focus .md-input { padding-top: 44px; }
+
+/* ---------- PRD2 §7: markdown guide carousel ---------- */
+.guide-dlg { max-width: 640px; }
+/* Fixed height so the footer (and Next button) never shifts between steps. */
+.guide { padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; height: 340px; overflow: hidden; }
+.guide-step-head h4 { margin: 0 0 4px; font-size: 15px; color: var(--ink); }
+.guide-step-head { flex: none; }
+.guide-step-head p { margin: 0; font-size: 12.5px; color: var(--ink-soft); line-height: 1.5; }
+.guide-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: stretch; flex: 1; min-height: 0; }
+.guide-src {
+  margin: 0; padding: 14px; border-radius: 9px; background: var(--fill);
+  border: 1px solid var(--stroke); font-family: var(--mono); font-size: 12px;
+  line-height: 1.6; color: var(--ink); white-space: pre-wrap; overflow: auto; user-select: text;
+}
+.guide-rendered {
+  margin: 0; padding: 14px; border-radius: 9px; background: var(--reading-bg);
+  border: 1px solid var(--stroke); max-width: none; font-size: 13px; overflow: auto;
+}
+.guide-rendered > :first-child { margin-top: 0; }
+.guide-rendered > :last-child { margin-bottom: 0; }
+.guide-foot { justify-content: space-between; }
+.guide-dots { display: flex; gap: 7px; align-items: center; }
+.guide-dots .dot {
+  width: 8px; height: 8px; border-radius: 50%; border: 0; padding: 0;
+  background: var(--fill-2); cursor: pointer;
+}
+.guide-dots .dot.on { background: var(--accent); }
+.guide-foot .solid { margin-left: 0; }
+
+.about-dlg { max-width: 360px; }
+.about { text-align: center; padding: 26px 22px; }
+.about .logo {
+  width: 64px; height: 64px; border-radius: 14px; margin: 0 auto 14px;
+  object-fit: contain; display: block;
+}
+.about > h3 { margin: 0 0 2px; font-size: 18px; }
+.about .ver { font-size: 12px; color: var(--ink-soft); }
+.about p { font-size: 12.5px; color: var(--ink-soft); line-height: 1.6; max-width: 300px; margin: 14px auto; }
+.about .links { display: flex; gap: 14px; justify-content: center; }
+.about .links button { border: 0; background: transparent; color: var(--accent); font-weight: 700; font-size: 12px; }
+.about .links button:hover { text-decoration: underline; }
+
+.preview { flex: 1; min-height: 0; overflow: auto; background: var(--reading-bg); }
+.real {
+  max-width: var(--reading-width); margin: 0 auto; padding: 30px 32px 60px;
+  font-family: var(--preview-font); font-size: var(--reading-size);
+  line-height: var(--reading-leading); color: var(--reading-ink); user-select: text;
+}
+.real[dir="rtl"] { text-align: right; }
+.real h1 { font-size: 1.7em; margin: 0 0 .5em; line-height: 1.25; }
+.real h2 { font-size: 1.35em; margin: 1.1em 0 .4em; }
+.real h3 { font-size: 1.12em; margin: 1em 0 .35em; }
+.real p { margin: 0 0 .9em; }
+.real ul, .real ol { margin: 0 0 .9em; padding-inline-start: 1.4em; }
+.real li { margin: .2em 0; }
+.real a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.real strong { font-weight: 700; }
+.real blockquote {
+  margin: 0 0 .9em; padding: .4em 1em; border-inline-start: 3px solid var(--accent-line);
+  background: var(--accent-soft); border-radius: 0 6px 6px 0; color: var(--ink-soft);
+}
+.real code {
+  font-family: var(--mono); font-size: .88em; background: var(--fill);
+  padding: .12em .4em; border-radius: 4px;
+}
+.real pre {
+  background: var(--fill); border: 1px solid var(--stroke); border-radius: 8px;
+  padding: 12px 14px; overflow-x: auto; margin: 0 0 .9em;
+  /* Code must not soft-wrap mid-statement (.real sets pre-wrap for prose); keep
+     lines intact and scroll horizontally instead — standard code-block behavior. */
+  white-space: pre;
+}
+.real pre code { background: transparent; padding: 0; white-space: pre; }
+
+/* Optional syntax-style coloring in preview mode (Settings → Editor). */
+[data-preview-color="true"] .real h1,
+[data-preview-color="true"] .real h2,
+[data-preview-color="true"] .real h3,
+[data-preview-color="true"] .real h4,
+[data-preview-color="true"] .real h5,
+[data-preview-color="true"] .real h6 { color: var(--md-heading); }
+[data-preview-color="true"] .real strong { color: var(--md-bold); }
+[data-preview-color="true"] .real em { color: var(--md-italic); }
+[data-preview-color="true"] .real :not(pre) > code { color: var(--md-code); }
+[data-preview-color="true"] .real del { color: var(--md-strike); }
+[data-preview-color="true"] .real li::marker { color: var(--md-list); }
+[data-preview-color="true"] .real blockquote { color: var(--md-quote); }
+[data-preview-color="true"] .real a { color: var(--md-link-text); }
+
+/* Chroma class-based syntax highlighting. Colors come from theme.css tokens so
+   code tracks light/dark. goldmark wraps highlighted blocks in <pre class="chroma">. */
+.real .chroma { background: transparent; }
+.real .chroma .c, .real .chroma .ch, .real .chroma .cm, .real .chroma .c1, .real .chroma .cs,
+.real .chroma .cp, .real .chroma .cpf { color: var(--code-comment); font-style: italic; }
+.real .chroma .k, .real .chroma .kc, .real .chroma .kd, .real .chroma .kn,
+.real .chroma .kp, .real .chroma .kr { color: var(--code-keyword); }
+.real .chroma .kt { color: var(--code-type); }
+.real .chroma .s, .real .chroma .sa, .real .chroma .sb, .real .chroma .sc, .real .chroma .dl,
+.real .chroma .sd, .real .chroma .s2, .real .chroma .se, .real .chroma .sh, .real .chroma .si,
+.real .chroma .sx, .real .chroma .sr, .real .chroma .s1, .real .chroma .ss { color: var(--code-string); }
+.real .chroma .m, .real .chroma .mb, .real .chroma .mf, .real .chroma .mh,
+.real .chroma .mi, .real .chroma .il, .real .chroma .mo { color: var(--code-number); }
+.real .chroma .nf, .real .chroma .fm { color: var(--code-function); }
+.real .chroma .nb, .real .chroma .bp { color: var(--code-builtin); }
+.real .chroma .nc, .real .chroma .nn, .real .chroma .no { color: var(--code-type); }
+.real .chroma .o, .real .chroma .ow { color: var(--code-operator); }
+.real .chroma .nt { color: var(--code-keyword); }
+.real .chroma .na { color: var(--code-function); }
+.real .chroma .nv, .real .chroma .vc, .real .chroma .vg, .real .chroma .vi { color: var(--code-name); }
+.real .chroma .err { color: var(--code-builtin); }
+.real .chroma .gd { color: var(--code-builtin); }
+.real .chroma .gi { color: var(--code-string); }
+.real hr { border: 0; border-top: 1px solid var(--stroke); margin: 1.4em 0; }
+.real img { max-width: 100%; border-radius: 8px; }
+.real table { border-collapse: collapse; margin: 0 0 .9em; width: 100%; }
+.real th, .real td { border: 1px solid var(--stroke); padding: 6px 10px; text-align: start; }
+.real th { background: var(--fill); }
