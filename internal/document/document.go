@@ -11,6 +11,7 @@ import (
 	goruntime "runtime"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -31,15 +32,43 @@ type Meta struct {
 	EOL    string // "\r\n" or "\n"
 }
 
-// Store caches per-file encoding and hash metadata across reads, writes, and renames.
+// Store caches per-file encoding and hash metadata across reads, writes, and renames,
+// and provides per-path locking so writes cannot race with deletes/renames.
 type Store struct {
-	mu   sync.Mutex
-	meta map[string]Meta
+	mu      sync.Mutex
+	meta    map[string]Meta
+	locksMu sync.Mutex
+	locks   map[string]*sync.Mutex
 }
 
 // NewStore creates an empty metadata Store.
 func NewStore() *Store {
-	return &Store{meta: make(map[string]Meta)}
+	return &Store{
+		meta:  make(map[string]Meta),
+		locks: make(map[string]*sync.Mutex),
+	}
+}
+
+func (s *Store) pathMutex(path string) *sync.Mutex {
+	key := PathKey(path)
+	s.locksMu.Lock()
+	defer s.locksMu.Unlock()
+	if s.locks == nil {
+		s.locks = make(map[string]*sync.Mutex)
+	}
+	m, ok := s.locks[key]
+	if !ok {
+		m = &sync.Mutex{}
+		s.locks[key] = m
+	}
+	return m
+}
+
+// LockPath acquires a per-path mutex and returns its unlock function.
+func (s *Store) LockPath(path string) func() {
+	m := s.pathMutex(path)
+	m.Lock()
+	return m.Unlock
 }
 
 // SHA256Hex returns the lowercase hex SHA-256 digest of data.
@@ -132,11 +161,22 @@ func AtomicWriteFile(path string, data []byte) error {
 	}
 	_ = os.Chmod(tmpPath, mode)
 
-	if err := os.Rename(tmpPath, path); err != nil {
-		cleanup()
-		return fmt.Errorf("rename temp file: %w", err)
+	var renameErr error
+	attempts := 1
+	if goruntime.GOOS == "windows" {
+		attempts = 6
 	}
-	return nil
+	for i := 0; i < attempts; i++ {
+		renameErr = os.Rename(tmpPath, path)
+		if renameErr == nil {
+			return nil
+		}
+		if i+1 < attempts {
+			time.Sleep(80 * time.Millisecond)
+		}
+	}
+	cleanup()
+	return fmt.Errorf("rename temp file: %w", renameErr)
 }
 
 // ReadFile reads and decodes one file on disk without mutating any Store.
@@ -179,6 +219,9 @@ func (s *Store) Read(path string, refreshMeta bool) (string, Meta, int64, error)
 // Unless force is true, checks the current on-disk hash against expectedHash
 // (falling back to the cached hash) and returns ErrConflict on mismatch.
 func (s *Store) Write(path, body, expectedHash string, force bool) (string, string, error) {
+	unlock := s.LockPath(path)
+	defer unlock()
+
 	key := PathKey(path)
 
 	s.mu.Lock()
@@ -240,6 +283,23 @@ func (s *Store) Delete(path string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.meta, PathKey(path))
+}
+
+// ClearExcept drops all cached metadata except entries matching keepPaths.
+func (s *Store) ClearExcept(keepPaths []string) {
+	keep := make(map[string]struct{}, len(keepPaths))
+	for _, p := range keepPaths {
+		if p != "" {
+			keep[PathKey(p)] = struct{}{}
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k := range s.meta {
+		if _, ok := keep[k]; !ok {
+			delete(s.meta, k)
+		}
+	}
 }
 
 // Rename moves cached metadata from oldPath to newPath.
@@ -330,7 +390,27 @@ func IsMarkdown(name string) bool {
 	return false
 }
 
-// SanitizeFilename strips characters illegal in Windows/Unix filenames.
+const (
+	maxFilenameRunes  = 180
+	maxUniqueAttempts = 10000
+)
+
+func isWindowsReservedName(name string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(name))
+	if dot := strings.IndexByte(upper, '.'); dot >= 0 {
+		upper = upper[:dot]
+	}
+	switch upper {
+	case "CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		return true
+	}
+	return false
+}
+
+// SanitizeFilename strips characters illegal in Windows/Unix filenames,
+// caps overly long names, and avoids reserved Windows device names.
 func SanitizeFilename(s string) string {
 	s = strings.TrimSpace(s)
 	const bad = `<>:"/\|?*`
@@ -341,39 +421,51 @@ func SanitizeFilename(s string) string {
 			continue
 		}
 		out = append(out, r)
+		if len(out) >= maxFilenameRunes {
+			break
+		}
 	}
-	return strings.TrimRight(strings.TrimSpace(string(out)), ". ")
+	clean := strings.TrimRight(strings.TrimSpace(string(out)), ". ")
+	if clean != "" && isWindowsReservedName(clean) {
+		clean += "_"
+	}
+	return clean
 }
 
 func UniqueFilePath(dir, base, ext string) string {
 	path := filepath.Join(dir, base+ext)
-	for i := 2; ; i++ {
-		if _, err := os.Stat(path); os.IsNotExist(err) {
+	for i := 2; i <= maxUniqueAttempts; i++ {
+		if _, err := os.Stat(path); err != nil {
+			// Return on ErrNotExist, or stop looping on OS errors (e.g. access denied / path too long)
+			// so the caller receives the real I/O error instead of spinning forever.
 			return path
 		}
 		path = filepath.Join(dir, fmt.Sprintf("%s-%d%s", base, i, ext))
 	}
+	return path
 }
 
 func UniqueDirPath(parent, base string) string {
 	dir := filepath.Join(parent, base)
-	for i := 2; ; i++ {
-		if _, err := os.Stat(dir); os.IsNotExist(err) {
+	for i := 2; i <= maxUniqueAttempts; i++ {
+		if _, err := os.Stat(dir); err != nil {
 			return dir
 		}
 		dir = filepath.Join(parent, fmt.Sprintf("%s-%d", base, i))
 	}
+	return dir
 }
 
 func UniqueBackupPath(src string) string {
 	candidate := src + ".bak"
-	if _, err := os.Stat(candidate); os.IsNotExist(err) {
+	if _, err := os.Stat(candidate); err != nil {
 		return candidate
 	}
-	for i := 2; ; i++ {
+	for i := 2; i <= maxUniqueAttempts; i++ {
 		candidate = fmt.Sprintf("%s.bak.%d", src, i)
-		if _, err := os.Stat(candidate); os.IsNotExist(err) {
+		if _, err := os.Stat(candidate); err != nil {
 			return candidate
 		}
 	}
+	return candidate
 }

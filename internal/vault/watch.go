@@ -17,13 +17,14 @@ const watchDebounce = 150 * time.Millisecond
 // event bursts, suppresses self-writes via document.Store hash comparison, and
 // invokes onEvent for external tree changes and file modifications.
 type Watcher struct {
-	mu      sync.Mutex
-	root    string
-	docs    *document.Store
-	onEvent func(WatchEvent)
-	fsw     *fsnotify.Watcher
-	stopCh  chan struct{}
-	doneCh  chan struct{}
+	lifecycleMu sync.Mutex
+	mu          sync.Mutex
+	root        string
+	docs        *document.Store
+	onEvent     func(WatchEvent)
+	fsw         *fsnotify.Watcher
+	stopCh      chan struct{}
+	doneCh      chan struct{}
 }
 
 // NewWatcher creates a stopped Watcher. Call SetRoot to begin watching a vault.
@@ -36,6 +37,9 @@ func NewWatcher(docs *document.Store, onEvent func(WatchEvent)) *Watcher {
 
 // SetRoot switches the watched vault root (or stops watching if rootDir is "").
 func (w *Watcher) SetRoot(rootDir string) error {
+	w.lifecycleMu.Lock()
+	defer w.lifecycleMu.Unlock()
+
 	w.mu.Lock()
 	if rootDir != "" {
 		if abs, err := filepath.Abs(rootDir); err == nil {
@@ -78,6 +82,9 @@ func (w *Watcher) SetRoot(rootDir string) error {
 
 // Close stops any active watcher and waits for its goroutine to exit.
 func (w *Watcher) Close() {
+	w.lifecycleMu.Lock()
+	defer w.lifecycleMu.Unlock()
+
 	w.mu.Lock()
 	w.stopLocked()
 	w.mu.Unlock()

@@ -191,7 +191,7 @@ func (m *Manager) currentUpdateSettings() settings.UpdateSettings {
 // Check queries GitHub Releases for a newer stable EasyNote release.
 func (m *Manager) Check(ctx context.Context, manual bool) (Status, error) {
 	m.mu.Lock()
-	if m.status.State == StateDownloading || m.status.State == StateVerifying || m.status.State == StateApplying {
+	if m.status.State == StateChecking || m.status.State == StateDownloading || m.status.State == StateVerifying || m.status.State == StateApplying {
 		st := m.status
 		m.mu.Unlock()
 		return st, nil
@@ -210,7 +210,10 @@ func (m *Manager) Check(ctx context.Context, manual bool) (Status, error) {
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "EasyNote/"+m.currentVersion)
-	if !manual && strings.TrimSpace(cfg.ETag) != "" {
+	// Only send If-None-Match when we already have an in-memory check result in
+	// this session; otherwise a persisted ETag from a previous run would return
+	// 304 and suppress an available update after clicking Later and restarting.
+	if !manual && prevStatus.LatestVersion != "" && strings.TrimSpace(cfg.ETag) != "" {
 		req.Header.Set("If-None-Match", strings.TrimSpace(cfg.ETag))
 	}
 
@@ -227,6 +230,11 @@ func (m *Manager) Check(ctx context.Context, manual bool) (Status, error) {
 			m.saveMeta(nowStr, cfg.ETag)
 		}
 		m.mu.Lock()
+		if m.status.State != StateChecking {
+			st := m.status
+			m.mu.Unlock()
+			return st, nil
+		}
 		m.status.LastCheckedAt = nowStr
 		if prevStatus.LatestVersion != "" && prevStatus.State == StateAvailable {
 			m.status.State = StateAvailable
@@ -263,6 +271,11 @@ func (m *Manager) Check(ctx context.Context, manual bool) (Status, error) {
 	best, bestVer, found := selectLatestRelease(releases)
 	if !found {
 		m.mu.Lock()
+		if m.status.State != StateChecking {
+			st := m.status
+			m.mu.Unlock()
+			return st, nil
+		}
 		m.status.State = StateUpToDate
 		m.status.LastCheckedAt = nowStr
 		m.status.Error = ""
@@ -274,6 +287,11 @@ func (m *Manager) Check(ctx context.Context, manual bool) (Status, error) {
 
 	if bestVer.Compare(currentVer) <= 0 {
 		m.mu.Lock()
+		if m.status.State != StateChecking {
+			st := m.status
+			m.mu.Unlock()
+			return st, nil
+		}
 		m.status.State = StateUpToDate
 		m.status.LatestVersion = bestVer.Raw
 		m.status.TagName = best.release.TagName
@@ -290,6 +308,11 @@ func (m *Manager) Check(ctx context.Context, manual bool) (Status, error) {
 	if !manual && strings.TrimSpace(cfg.SkippedVersion) != "" {
 		if skippedVer, serr := ParseVersion(cfg.SkippedVersion); serr == nil && bestVer.Compare(skippedVer) == 0 {
 			m.mu.Lock()
+			if m.status.State != StateChecking {
+				st := m.status
+				m.mu.Unlock()
+				return st, nil
+			}
 			m.status.State = StateUpToDate
 			m.status.LatestVersion = bestVer.Raw
 			m.status.TagName = best.release.TagName
@@ -304,6 +327,11 @@ func (m *Manager) Check(ctx context.Context, manual bool) (Status, error) {
 	}
 
 	m.mu.Lock()
+	if m.status.State != StateChecking {
+		st = m.status
+		m.mu.Unlock()
+		return st, nil
+	}
 	alreadyReady := prevStatus.State == StateReady && prevStatus.LatestVersion == bestVer.Raw && prevStatus.StagedDir != ""
 	nextState := StateAvailable
 	if alreadyReady {
@@ -351,6 +379,11 @@ func (m *Manager) Check(ctx context.Context, manual bool) (Status, error) {
 
 func (m *Manager) failCheck(err error, manual bool, prev Status) (Status, error) {
 	m.mu.Lock()
+	if m.status.State != StateChecking {
+		st := m.status
+		m.mu.Unlock()
+		return st, err
+	}
 	if manual {
 		m.status.State = StateError
 		m.status.Error = err.Error()
@@ -500,9 +533,9 @@ func validateDownloadURL(rawURL string) error {
 // Download downloads, verifies, and stages the currently available update archive.
 func (m *Manager) Download(ctx context.Context) error {
 	m.mu.Lock()
-	if m.status.State == StateDownloading || m.status.State == StateVerifying || m.status.State == StateApplying {
+	if m.status.State == StateChecking || m.status.State == StateDownloading || m.status.State == StateVerifying || m.status.State == StateApplying {
 		m.mu.Unlock()
-		return errors.New("update download already in progress")
+		return errors.New("update operation already in progress")
 	}
 	if m.status.AssetURL == "" || m.status.LatestVersion == "" {
 		m.mu.Unlock()
@@ -928,6 +961,23 @@ func (m *Manager) PrepareApply() (string, []string, error) {
 		"--from=" + m.currentVersion,
 	}
 	return helperExe, args, nil
+}
+
+// FailApply reverts StateApplying back to StateReady (or StateError) when launching
+// the isolated helper fails, preventing the UI from staying locked in applying mode.
+func (m *Manager) FailApply(err error) {
+	m.mu.Lock()
+	if m.status.StagedDir != "" {
+		m.status.State = StateReady
+	} else {
+		m.status.State = StateError
+	}
+	if err != nil {
+		m.status.Error = err.Error()
+	}
+	st := m.status
+	m.mu.Unlock()
+	m.emitStatus(st)
 }
 
 func copyFile(src, dst string) error {

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -79,6 +80,8 @@ type App struct {
 	updateStopOnce sync.Once
 	started        bool
 	allowQuit      bool
+	lastCloseAt    time.Time
+	closeAcked     bool
 	pendingNoteID  string
 	queuedLaunches []secondInstanceLaunch
 }
@@ -182,12 +185,27 @@ func (a *App) shutdown(_ context.Context) {
 func (a *App) beforeClose(ctx context.Context) bool {
 	a.mu.Lock()
 	allow := a.allowQuit
+	// Failsafe: if a previous close request was never acknowledged by the frontend
+	// (e.g. WebView navigated away or crashed), allow the user's retry to close cleanly.
+	unresponsive := !a.lastCloseAt.IsZero() && !a.closeAcked && time.Since(a.lastCloseAt) > 1500*time.Millisecond
+	if !allow && !unresponsive {
+		a.lastCloseAt = time.Now()
+		a.closeAcked = false
+	}
 	a.mu.Unlock()
-	if allow {
+	if allow || unresponsive {
 		return false
 	}
 	runtime.EventsEmit(ctx, "app:before-close")
 	return true
+}
+
+// AckBeforeClose lets the frontend confirm it received app:before-close so
+// normal dirty-file prompts stay protected while unresponsive WebViews can still exit.
+func (a *App) AckBeforeClose() {
+	a.mu.Lock()
+	a.closeAcked = true
+	a.mu.Unlock()
 }
 
 func (a *App) onSecondInstanceLaunch(data options.SecondInstanceData) {

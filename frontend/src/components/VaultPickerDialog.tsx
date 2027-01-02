@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { extractErrorMessage } from '../state/useDocuments';
 
 interface Props {
@@ -17,6 +17,9 @@ export function VaultPickerDialog({ candidates, onSelect }: Props) {
   const [selected, setSelected] = useState(candidates[0] ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => () => { mountedRef.current = false; }, []);
 
   const confirm = async () => {
     if (!selected || busy) return;
@@ -25,8 +28,9 @@ export function VaultPickerDialog({ candidates, onSelect }: Props) {
     try {
       await onSelect(selected);
     } catch (err) {
-      setError(extractErrorMessage(err));
-      setBusy(false);
+      if (mountedRef.current) setError(extractErrorMessage(err));
+    } finally {
+      if (mountedRef.current) setBusy(false);
     }
   };
 

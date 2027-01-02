@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { renderMarkdown } from '../lib/markdown';
+import { handleMarkdownLinkClick, renderMarkdown } from '../lib/markdown';
 
 // A carousel tutorial teaching markdown. Each step shows the raw source next to
 // its live-rendered result (rendered by the same Go engine the editor uses, so
@@ -91,7 +91,11 @@ export function GuideDialog({ onClose }: { onClose: () => void }) {
           </div>
           <div className="guide-cols">
             <pre className="guide-src">{s.md}</pre>
-            <div className="real guide-rendered" dangerouslySetInnerHTML={{ __html: html }} />
+            <div
+              className="real guide-rendered"
+              onClick={handleMarkdownLinkClick}
+              dangerouslySetInnerHTML={{ __html: html }}
+            />
           </div>
         </div>
 

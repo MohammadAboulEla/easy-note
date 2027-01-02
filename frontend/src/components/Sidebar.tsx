@@ -79,7 +79,14 @@ export function Sidebar({ api, collapsed, onExpand, onCollapse, onAddToVault, on
   }, [ctxMenu]);
 
   const onDrop = (target: string) => {
-    if (dragId) void api.moveNote(dragId, target);
+    if (dragId) {
+      const dragged = notes.find(n => n.id === dragId);
+      if (dragged && api.isQuickOpen(dragged)) {
+        onAddToVault(dragged);
+      } else {
+        void api.moveNote(dragId, target);
+      }
+    }
     setDragId(null);
     setDropTarget(null);
   };
@@ -218,8 +225,14 @@ export function Sidebar({ api, collapsed, onExpand, onCollapse, onAddToVault, on
       defaultValue={initial}
       onBlur={e => commitRename(e.currentTarget.value)}
       onKeyDown={e => {
-        if (e.key === 'Enter') commitRename(e.currentTarget.value);
-        else if (e.key === 'Escape') setEditing(null);
+        e.stopPropagation();
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commitRename(e.currentTarget.value);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          setEditing(null);
+        }
       }}
       onClick={e => e.stopPropagation()}
     />
@@ -248,7 +261,10 @@ export function Sidebar({ api, collapsed, onExpand, onCollapse, onAddToVault, on
           e.stopPropagation();
           setCtxMenu({ x: e.clientX, y: e.clientY, note: n });
         }}
-        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); api.select(n.id); } }}
+        onKeyDown={e => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); api.select(n.id); }
+        }}
         onDoubleClick={() => setEditing({ kind: 'note', id: n.id })}
       >
         {editing?.kind === 'note' && editing.id === n.id

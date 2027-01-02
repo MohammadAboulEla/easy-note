@@ -74,6 +74,7 @@ export interface DocumentsApi {
   reloadDoc: (id: string) => Promise<Note | null>;
   discardDoc: (id: string) => void;
   dropDoc: (id: string) => void;
+  waitPendingSave: (id: string) => Promise<void>;
 }
 
 export function useDocuments(
@@ -517,6 +518,14 @@ export function useDocuments(
     });
   }, [clearTimer, updateDocs]);
 
+  const waitPendingSave = useCallback(async (id: string) => {
+    clearTimer(id);
+    const pending = queuesRef.current.get(id);
+    if (pending) {
+      await pending.catch(() => undefined);
+    }
+  }, [clearTimer]);
+
   const getDoc = useCallback((id: string) => docsRef.current[id], []);
   const isDirty = useCallback((id: string) => isDocDirty(docsRef.current[id]), []);
 
@@ -535,5 +544,6 @@ export function useDocuments(
     reloadDoc,
     discardDoc,
     dropDoc,
+    waitPendingSave,
   };
 }

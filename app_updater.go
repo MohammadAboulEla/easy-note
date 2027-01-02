@@ -156,6 +156,8 @@ func (a *App) InstallUpdate() error {
 		return err
 	}
 	if err := updater.LaunchHelper(helperExe, args); err != nil {
+		_ = os.Remove(helperExe)
+		mgr.FailApply(err)
 		return err
 	}
 	go func() {

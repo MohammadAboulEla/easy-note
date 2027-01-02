@@ -4,6 +4,7 @@ import { CheckCircleIcon, DownloadIcon, ExternalLinkIcon, RefreshIcon } from './
 
 interface UpdateDialogProps {
   status: UpdateStatus;
+  installError?: string;
   onClose: () => void;
   onDownload: () => Promise<void>;
   onCancelDownload: () => Promise<void>;
@@ -53,6 +54,7 @@ function parseReleaseNotes(raw: string): ParsedNoteLine[] {
 
 export function UpdateDialog({
   status,
+  installError = '',
   onClose,
   onDownload,
   onCancelDownload,
@@ -64,16 +66,18 @@ export function UpdateDialog({
   const [localError, setLocalError] = useState('');
 
   const state = status.state || 'idle';
-  const busy = state === 'downloading' || state === 'verifying' || state === 'applying';
+  const errMsg = localError || installError || status.error;
+  const lockingApply = state === 'applying' && !errMsg;
+  const busy = state === 'downloading' || state === 'verifying' || lockingApply;
   const canDownload = Boolean(status.assetUrl && status.latestVersion && status.writable !== false);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && state !== 'applying') onClose();
+      if (e.key === 'Escape' && !lockingApply) onClose();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [onClose, state]);
+  }, [onClose, lockingApply]);
 
   useEffect(() => {
     if (state === 'ready' && autoInstallRef.current) {
@@ -116,7 +120,7 @@ export function UpdateDialog({
   const pct = Math.min(100, Math.max(0, status.progress || 0));
 
   return (
-    <div className="modal-scrim" onMouseDown={() => { if (state !== 'applying') onClose(); }}>
+    <div className="modal-scrim" onMouseDown={() => { if (!lockingApply) onClose(); }}>
       <div
         className="dlg upd-dlg"
         role="dialog"
@@ -129,7 +133,7 @@ export function UpdateDialog({
           <button
             className="x"
             aria-label="Close"
-            disabled={state === 'applying'}
+            disabled={lockingApply}
             onClick={onClose}
           >
             ✕
@@ -203,10 +207,10 @@ export function UpdateDialog({
             </div>
           ) : null}
 
-          {state === 'error' || localError ? (
+          {errMsg ? (
             <div className="upd-notice err">
               <div className="upd-notice-col">
-                <span>{localError || status.error}</span>
+                <span>{errMsg}</span>
               </div>
             </div>
           ) : null}
@@ -258,7 +262,7 @@ export function UpdateDialog({
               <button className="ghost" type="button" onClick={handleCancelDownload}>
                 Cancel Download
               </button>
-            ) : state !== 'applying' ? (
+            ) : !lockingApply ? (
               <button className="ghost" type="button" onClick={onClose}>
                 Later
               </button>

@@ -6,6 +6,8 @@ import {updater} from '../models';
 import {settings} from '../models';
 import {ai} from '../models';
 
+export function AckBeforeClose():Promise<void>;
+
 export function AddToVault(arg1:vault.AddToVaultRequest):Promise<vault.Note>;
 
 export function AppVersion():Promise<main.VersionInfo>;

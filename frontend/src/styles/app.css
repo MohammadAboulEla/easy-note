@@ -764,7 +764,17 @@ select.select-input option { background: var(--win); color: var(--ink); }
    floating Exit-focus button. */
 .editor.focus { flex: 1; min-height: 0; }
 .editor.focus .editor-area, .editor.focus .preview { flex: 1; min-height: 0; }
-.editor.focus .md-input { padding-top: 44px; }
+.editor.focus .md-input, .editor.focus .md-highlight { padding-top: 44px; }
+
+.editor-err-box {
+  display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 420px; text-align: center;
+}
+.editor-err-box p { margin: 0; color: #e5484d; font-size: 13px; line-height: 1.5; }
+.editor-err-box button {
+  border: 1.5px solid var(--stroke); background: var(--win); color: var(--ink);
+  border-radius: 7px; padding: 6px 14px; font-size: 12px; font-weight: 700;
+}
+.editor-err-box button:hover { background: var(--fill); }
 
 /* ---------- PRD2 §7: markdown guide carousel ---------- */
 .guide-dlg { max-width: 640px; }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,9 +121,21 @@ func envFromDotEnv(path, name string) string {
 	return ""
 }
 
+func isLocalBaseURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	return h == "localhost" || h == "127.0.0.1" || h == "::1"
+}
+
 func (c *Client) resolveAPIKey(cfg settings.ApiConfig) (string, error) {
 	if !cfg.UseEnvKey {
 		if strings.TrimSpace(cfg.APIKey) == "" {
+			if isLocalBaseURL(cfg.BaseURL) {
+				return "", nil
+			}
 			return "", errors.New("no API key configured — add one in Settings → API")
 		}
 		return cfg.APIKey, nil
@@ -147,15 +160,18 @@ func (c *Client) resolveAPIKey(cfg settings.ApiConfig) (string, error) {
 			return v, nil
 		}
 	}
+	if isLocalBaseURL(cfg.BaseURL) {
+		return "", nil
+	}
 	return "", fmt.Errorf("no key found in environment variable %s or a .env file (app data folder or working directory)", name)
 }
 
 func postChat(ctx context.Context, cfg settings.ApiConfig, messages []chatMessage, temperature float64) (string, error) {
-	if strings.TrimSpace(cfg.APIKey) == "" {
-		return "", errors.New("no API key configured — add one in Settings → API")
-	}
 	if trimURL(cfg.BaseURL) == "" {
 		return "", errors.New("no base URL configured — set one in Settings → API")
+	}
+	if strings.TrimSpace(cfg.APIKey) == "" && !isLocalBaseURL(cfg.BaseURL) {
+		return "", errors.New("no API key configured — add one in Settings → API")
 	}
 
 	payload := chatRequest{
@@ -169,13 +185,15 @@ func postChat(ctx context.Context, cfg settings.ApiConfig, messages []chatMessag
 		return "", err
 	}
 
-	url := trimURL(cfg.BaseURL) + "/chat/completions"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	endpoint := trimURL(cfg.BaseURL) + "/chat/completions"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
+	if strings.TrimSpace(cfg.APIKey) != "" {
+		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
+	}
 
 	resp, err := (&http.Client{Timeout: 60 * time.Second}).Do(req)
 	if err != nil {

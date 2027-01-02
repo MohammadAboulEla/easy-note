@@ -9,16 +9,15 @@ interface Props {
 }
 
 // Minimal confirmation modal. Reuses the shared scrim/dialog markup so it
-// matches AboutDialog/SettingsDialog. Esc cancels, Enter confirms.
+// matches AboutDialog/SettingsDialog. Esc cancels; native button focus handles Enter.
 export function ConfirmDialog({ title, message, confirmLabel = 'Delete', onConfirm, onClose }: Props) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
-      else if (e.key === 'Enter') onConfirm();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [onClose, onConfirm]);
+  }, [onClose]);
 
   return (
     <div className="modal-scrim" onMouseDown={onClose}>

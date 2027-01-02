@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"syscall"
 	"unicode/utf16"
 	"unsafe"
@@ -44,8 +45,12 @@ func MoveToTrash(path string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(abs); err != nil {
+	info, err := os.Stat(abs)
+	if err != nil {
 		return err
+	}
+	if info.IsDir() {
+		return errors.New("refusing to trash a directory as a note")
 	}
 
 	from := append(utf16.Encode([]rune(abs)), 0, 0)
@@ -56,6 +61,8 @@ func MoveToTrash(path string) error {
 	}
 
 	ret, _, _ := procSHFileOperation.Call(uintptr(unsafe.Pointer(&op)))
+	goruntime.KeepAlive(from)
+	goruntime.KeepAlive(&op)
 	if ret != 0 {
 		return fmt.Errorf("move to recycle bin failed (code 0x%x)", ret)
 	}

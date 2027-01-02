@@ -2,7 +2,7 @@ import {
   forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
 } from 'react';
 import { InsertKind } from './MenuBar';
-import { renderMarkdown } from '../lib/markdown';
+import { handleMarkdownLinkClick, renderMarkdown } from '../lib/markdown';
 import { highlightMarkdown } from '../lib/highlight';
 import { detectTextDir } from '../lib/textDir';
 import { EditorStats } from './StatusBar';
@@ -19,6 +19,8 @@ export interface EditorHandle {
   focus: () => void;
 }
 
+export type ViewMode = 'edit' | 'split' | 'preview';
+
 interface Props {
   noteId: string;
   docKey?: string;
@@ -29,12 +31,14 @@ interface Props {
   onStats: (stats: EditorStats) => void;
   focus?: boolean;
   behavior: AiBehavior;
+  view?: ViewMode;
+  onViewChange?: (view: ViewMode) => void;
+  splitPct?: number;
+  onSplitPctChange?: (pct: number) => void;
 }
 
 // Backend preset action keys; anything else is sent as a free-text prompt.
 const PRESET_ACTIONS = new Set(['improve', 'shorten', 'grammar', 'formal', 'summarize']);
-
-type ViewMode = 'edit' | 'split' | 'preview';
 
 const IDLE_AI: AiState = {
   phase: 'idle', x: 0, y: 0, arrowX: 0, placement: 'below',
@@ -95,12 +99,20 @@ const PREFIX: Partial<Record<InsertKind, string>> = {
 };
 
 export const Editor = forwardRef<EditorHandle, Props>(function Editor(
-  { noteId, docKey, isNew, body, defaultDir = 'ltr', onChange, onStats, focus, behavior }, ref,
+  {
+    noteId, docKey, isNew, body, defaultDir = 'ltr', onChange, onStats, focus, behavior,
+    view: controlledView, onViewChange, splitPct: controlledSplitPct, onSplitPctChange,
+  },
+  ref,
 ) {
-  const [view, setView] = useState<ViewMode>('preview');
+  const [localView, setLocalView] = useState<ViewMode>('preview');
+  const view = controlledView ?? localView;
+  const setView = onViewChange ?? setLocalView;
   // Split-pane ratio: percentage width of the editor (left) pane. Dragged via
   // the divider; clamped so neither pane collapses.
-  const [splitPct, setSplitPct] = useState(50);
+  const [localSplitPct, setLocalSplitPct] = useState(50);
+  const splitPct = controlledSplitPct ?? localSplitPct;
+  const setSplitPct = onSplitPctChange ?? setLocalSplitPct;
   const splitRef = useRef<HTMLDivElement>(null);
   const [textDir, setTextDir] = useState<'ltr' | 'rtl'>(() => detectTextDir(body) ?? defaultDir);
   const manualDirRef = useRef(false);
@@ -111,12 +123,25 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
   const backdropRef = useRef<HTMLDivElement>(null);
   const areaRef = useRef<HTMLDivElement>(null);
   const pendingSel = useRef<[number, number] | null>(null);
+  const pendingFormatRef = useRef<InsertKind | null>(null);
   const history = useHistory();
   const reqId = useRef(0);          // increments per tweak; identifies the request
   const activeReq = useRef<string>(''); // id of the request currently in flight
+  const lastTweakRef = useRef<{
+    action: string;
+    prompt: string;
+    docKey: string;
+    body: string;
+    sel: { start: number; end: number; text: string };
+  } | null>(null);
   // Last click anchor (in editor-area coords) so popup-phase transitions
   // (Ask / loading / diff / error) can re-place themselves.
   const lastClickY = useRef(0);
+  const historyKey = docKey ?? noteId;
+  const historyKeyRef = useRef(historyKey);
+  historyKeyRef.current = historyKey;
+  const bodyRef = useRef(body);
+  bodyRef.current = body;
 
   const effectiveView = view;
 
@@ -139,6 +164,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
   // Route every body mutation through here so the custom history stays in sync.
   // kind 'type' coalesces rapid typing; 'structural' pushes a discrete entry.
   function commit(next: string, sel: [number, number], kind: 'type' | 'structural') {
+    if (next === body) return;
     onChange(next);
     pendingSel.current = sel;
     history.push({ body: next, sel }, kind);
@@ -152,14 +178,13 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
   const doUndo = () => applySnapshot(history.undo());
   const doRedo = () => applySnapshot(history.redo());
 
-  const historyKey = docKey ?? noteId;
   useEffect(() => {
     // Switching notes preserves the user's last-chosen view (edit/preview);
     // only a freshly created note forces edit mode so they can start typing.
     // Keying on docKey (sessionId:version) preserves cursor and undo history
     // when a quick-open file is promoted to the vault via Add to Vault.
     if (isNew) setView('edit');
-    setAi(IDLE_AI);
+    cancelTweak();
     const detected = detectTextDir(body);
     manualDirRef.current = false;
     awaitingFirstTextRef.current = detected === null;
@@ -167,6 +192,13 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
     history.reset(body, [body.length, body.length]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [historyKey]);
+
+  // Cancel any in-flight AI tweak on unmount so stale IPC results never leak.
+  useEffect(() => () => {
+    const id = activeReq.current;
+    activeReq.current = '';
+    if (id) void CancelTweak(id);
+  }, []);
 
   // For a newly created empty note, auto-pick direction once the user types the
   // first strong directional characters (unless they flipped it manually).
@@ -178,7 +210,10 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
       setTextDir(detected);
     }
   }, [body]);
-  useEffect(() => { if (effectiveView !== 'edit') setAi(IDLE_AI); }, [effectiveView]);
+  useEffect(() => {
+    if (effectiveView === 'preview') cancelTweak();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveView]);
 
   useEffect(() => {
     onStats({ words: countWords(body), ...cursor() });
@@ -196,13 +231,25 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
   }, [effectiveView, body]);
 
   useLayoutEffect(() => {
+    if (pendingFormatRef.current && taRef.current) {
+      const kind = pendingFormatRef.current;
+      pendingFormatRef.current = null;
+      taRef.current.focus();
+      const w = WRAP[kind];
+      if (w) applyWrap(w[0], w[1]);
+      else {
+        const p = PREFIX[kind];
+        if (p) applyPrefix(p);
+      }
+      return;
+    }
     if (pendingSel.current && taRef.current) {
       const [s, e] = pendingSel.current;
       taRef.current.focus();
       taRef.current.setSelectionRange(s, e);
       pendingSel.current = null;
     }
-  }, [body]);
+  }, [body, effectiveView]);
 
   function cursor(): { ln: number; col: number } {
     return lineCol(body, taRef.current?.selectionStart ?? 0);
@@ -230,7 +277,11 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
     );
   }
   function format(kind: InsertKind) {
-    if (effectiveView !== 'edit') setView('edit');
+    if (effectiveView === 'preview') {
+      pendingFormatRef.current = kind;
+      setView('edit');
+      return;
+    }
     const w = WRAP[kind]; if (w) return applyWrap(w[0], w[1]);
     const p = PREFIX[kind]; if (p) applyPrefix(p);
   }
@@ -288,12 +339,23 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
   }
 
   async function runTweak(action: string, prompt = '') {
+    const prevId = activeReq.current;
+    if (prevId) void CancelTweak(prevId);
+
     const id = `tweak-${++reqId.current}`;
     activeReq.current = id;
+    const snap = {
+      action,
+      prompt,
+      docKey: historyKeyRef.current,
+      body: bodyRef.current,
+      sel: { ...ai.sel },
+    };
+    lastTweakRef.current = snap;
     setAi(s => placeForPopup({ ...s, phase: 'loading' }, behavior.aiFlipAbove));
     try {
       const result = await TweakText({
-        id, action, prompt, text: ai.sel.text,
+        id, action, prompt, text: snap.sel.text,
         systemPrompt: behavior.systemPrompt,
         tone: behavior.tone,
         language: behavior.language,
@@ -301,11 +363,17 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
         temperature: behavior.temperature,
         preserveMarkdown: behavior.preserveMarkdown,
       } as any);
-      if (activeReq.current !== id) return; // superseded or canceled
-      setAi(s => placeForPopup({ ...s, phase: 'diff', result }, behavior.aiFlipAbove));
+      if (
+        activeReq.current !== id
+        || historyKeyRef.current !== snap.docKey
+        || bodyRef.current !== snap.body
+      ) {
+        return; // superseded, canceled, or document changed while in flight
+      }
+      setAi(s => placeForPopup({ ...s, sel: snap.sel, phase: 'diff', result }, behavior.aiFlipAbove));
     } catch (err: any) {
-      // If the user canceled (cleared the active request), swallow the error.
-      if (activeReq.current !== id) return;
+      // If the user canceled or switched notes, swallow the error.
+      if (activeReq.current !== id || historyKeyRef.current !== snap.docKey) return;
       setAi(s => placeForPopup(
         { ...s, phase: 'error', error: String(err?.message ?? err) },
         behavior.aiFlipAbove,
@@ -322,11 +390,16 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
   function cancelTweak() {
     const id = activeReq.current;
     activeReq.current = ''; // mark canceled so the pending await is swallowed
-    if (id) CancelTweak(id);
+    if (id) void CancelTweak(id);
     setAi(IDLE_AI);
   }
 
   function replaceWith(text: string, insertBelow: boolean) {
+    const snap = lastTweakRef.current;
+    if (snap && (historyKeyRef.current !== snap.docKey || bodyRef.current !== snap.body)) {
+      cancelTweak();
+      return;
+    }
     const { start, end } = ai.sel;
     const next = insertBelow
       ? body.slice(0, end) + '\n\n' + text + body.slice(end)
@@ -373,6 +446,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
   // Plain typing: record into history (coalesced), let React handle the value.
   const onType = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const ta = e.target;
+    if (ai.phase !== 'idle') cancelTweak();
     history.push({ body: ta.value, sel: [ta.selectionStart, ta.selectionEnd] }, 'type');
     onChange(ta.value);
   };
@@ -452,7 +526,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
   }
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Escape') { setAi(IDLE_AI); return; }
+    if (e.key === 'Escape') { cancelTweak(); return; }
 
     if (e.ctrlKey || e.metaKey) {
       const k = e.key.toLowerCase();
@@ -530,7 +604,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
               onKeyUp={report}
               onClick={report}
               onSelect={report}
-              onMouseDown={() => { if (ai.phase !== 'idle') setAi(IDLE_AI); }}
+              onMouseDown={() => { if (ai.phase !== 'idle') cancelTweak(); }}
               onMouseUp={openBubble}
             />
             <AiOverlay
@@ -544,9 +618,13 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
               onCommand={instruction => runInstruction(instruction)}
               onReplace={() => replaceWith(ai.result, false)}
               onInsert={() => replaceWith(ai.result, true)}
-              onDiscard={() => setAi(IDLE_AI)}
+              onDiscard={cancelTweak}
               onCancel={cancelTweak}
-              onRetry={() => runTweak('', ai.prompt)}
+              onRetry={() => {
+                const last = lastTweakRef.current;
+                if (last) void runTweak(last.action, last.prompt);
+                else void runTweak('', ai.prompt);
+              }}
             />
           </div>
         )}
@@ -567,7 +645,12 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(
             className="preview"
             style={effectiveView === 'split' ? { flex: '1 1 0' } : undefined}
           >
-            <div className="real" dir={textDir} dangerouslySetInnerHTML={{ __html: html }} />
+            <div
+              className="real"
+              dir={textDir}
+              onClick={handleMarkdownLinkClick}
+              dangerouslySetInnerHTML={{ __html: html }}
+            />
           </div>
         )}
       </div>

@@ -46,6 +46,7 @@ func initMarkdown() {
 	// code/span/pre (highlight tokens), heading IDs, task-list checkboxes, and
 	// table alignment.
 	p := bluemonday.UGCPolicy()
+	p.AddTargetBlankToFullyQualifiedLinks(true)
 	p.AllowAttrs("class").OnElements("code", "span", "pre", "div")
 	p.AllowAttrs("id").OnElements("h1", "h2", "h3", "h4", "h5", "h6")
 	p.AllowAttrs("type", "checked", "disabled").OnElements("input")

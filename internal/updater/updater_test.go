@@ -179,6 +179,18 @@ func TestManagerCheckStableOnlyAndETag(t *testing.T) {
 		t.Fatalf("after 304 got state=%s latest=%s, want available/1.2.0", st2.State, st2.LatestVersion)
 	}
 
+	// A fresh Manager created after restart with a persisted ETag must NOT send
+	// If-None-Match on its first check, so an available update is still surfaced.
+	restarted := New("1.1.0", t.TempDir(), nil, func() settings.UpdateSettings { return cfg }, nil)
+	restarted.httpClient.Transport = rt
+	stRestart, err := restarted.Check(context.Background(), false)
+	if err != nil {
+		t.Fatalf("Check after restart: %v", err)
+	}
+	if stRestart.State != StateAvailable || stRestart.LatestVersion != "1.2.0" {
+		t.Fatalf("after restart with persisted ETag got state=%s latest=%s, want available/1.2.0", stRestart.State, stRestart.LatestVersion)
+	}
+
 	// Skipping the version suppresses silent checks, while manual checks still surface it.
 	cfg.SkippedVersion = "1.2.0"
 	cfg.ETag = ""
@@ -378,5 +390,16 @@ func TestApplyUpdateSwapCleanupAndRollback(t *testing.T) {
 	}
 	if msg := ReadAndClearUpdateError(rbTarget); msg == "" {
 		t.Fatal("expected rollback error message to be written")
+	}
+
+	// FailApply reverts StateApplying back to StateReady with error message.
+	mgr := New("1.1.0", rbTarget, nil, nil, nil)
+	mgr.mu.Lock()
+	mgr.status.State = StateApplying
+	mgr.status.StagedDir = rbStage
+	mgr.mu.Unlock()
+	mgr.FailApply(os.ErrPermission)
+	if st := mgr.Status(); st.State != StateReady || st.Error == "" {
+		t.Fatalf("FailApply got state=%s err=%q, want ready with error", st.State, st.Error)
 	}
 }

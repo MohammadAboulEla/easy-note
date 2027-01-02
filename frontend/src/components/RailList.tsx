@@ -12,10 +12,14 @@ interface Props {
 }
 
 export function RailList({ api, collapsed, onToggleCollapse, onAddToVault }: Props) {
-  const { folders, notes, activeId } = api;
+  const { folders, notes, activeId, vaultPath } = api;
   const [sel, setSel] = useState<string>('all'); // 'all' | 'open' | folderId
   const [query, setQuery] = useState('');
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; note: Note } | null>(null);
+
+  useEffect(() => {
+    setSel('all');
+  }, [vaultPath]);
 
   useEffect(() => {
     if (!ctxMenu) return;
@@ -57,16 +61,23 @@ export function RailList({ api, collapsed, onToggleCollapse, onAddToVault }: Pro
     return map;
   }, [folders]);
 
+  const effectiveSel =
+    sel === 'all'
+      ? 'all'
+      : sel === 'open'
+        ? (hasOpenFiles ? 'open' : 'all')
+        : (folderDescendants.has(sel) ? sel : 'all');
+
   const q = query.trim().toLowerCase();
   const list = useMemo(() => notes.filter(n => {
-    if (sel === 'open' && n.folderId) return false;
-    else if (sel !== 'all' && sel !== 'open') {
-      const allowed = folderDescendants.get(sel);
-      if (allowed ? !allowed.has(n.folderId) : n.folderId !== sel) return false;
+    if (effectiveSel === 'open' && n.folderId) return false;
+    else if (effectiveSel !== 'all' && effectiveSel !== 'open') {
+      const allowed = folderDescendants.get(effectiveSel);
+      if (allowed ? !allowed.has(n.folderId) : n.folderId !== effectiveSel) return false;
     }
     if (!q) return true;
     return n.title.toLowerCase().includes(q) || (n.body && n.body.toLowerCase().includes(q));
-  }), [notes, sel, q, folderDescendants]);
+  }), [notes, effectiveSel, q, folderDescendants]);
 
   const snippet = (n: Note) => {
     const doc = api.docs[n.id];
@@ -91,20 +102,20 @@ export function RailList({ api, collapsed, onToggleCollapse, onAddToVault }: Pro
             className="rail-new"
             aria-label="New note"
             disabled={!hasVault}
-            onClick={() => api.newNote(sel === 'all' || sel === 'open' ? '' : sel)}
+            onClick={() => api.newNote(effectiveSel === 'all' || effectiveSel === 'open' ? '' : effectiveSel)}
           >+</button>
         </Tooltip>
-        <Tooltip tip="All notes"><button className={`rail-item${sel === 'all' ? ' on' : ''}`} onClick={() => setSel('all')}>◎</button></Tooltip>
+        <Tooltip tip="All notes"><button className={`rail-item${effectiveSel === 'all' ? ' on' : ''}`} onClick={() => setSel('all')}>◎</button></Tooltip>
         {topFolders.map(f => (
           <Tooltip key={f.id} tip={f.name}>
-            <button className={`rail-item${sel === f.id ? ' on' : ''}`} aria-label={f.name} onClick={() => setSel(f.id)}>
+            <button className={`rail-item${effectiveSel === f.id ? ' on' : ''}`} aria-label={f.name} onClick={() => setSel(f.id)}>
               <FolderIcon />
             </button>
           </Tooltip>
         ))}
         {hasOpenFiles ? (
           <Tooltip tip="Open Files">
-            <button className={`rail-item${sel === 'open' ? ' on' : ''}`} aria-label="Open Files" onClick={() => setSel('open')}>
+            <button className={`rail-item${effectiveSel === 'open' ? ' on' : ''}`} aria-label="Open Files" onClick={() => setSel('open')}>
               ▤
             </button>
           </Tooltip>

@@ -22,11 +22,15 @@ export interface SettingsApi {
   patchAi: (patch: Partial<AiBehavior>) => void;
   setAiBehavior: (ai: AiBehavior) => void;
   patchUpdate: (patch: Partial<UpdateSettings>) => void;
+  flushSave: () => Promise<void>;
 }
 
 export function useSettings(): SettingsApi {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  const settingsRef = useRef<Settings>(settings);
+  settingsRef.current = settings;
   const loaded = useRef(false);
+  const dirtyRef = useRef(false);
   const saveTimer = useRef<number | null>(null);
 
   // reflect onto the DOM on every change
@@ -36,11 +40,13 @@ export function useSettings(): SettingsApi {
   useEffect(() => {
     GetSettings().then(s => {
       const loadedSettings = s as unknown as Settings;
-      setSettings({
+      const merged: Settings = {
         ...DEFAULT_SETTINGS,
         ...loadedSettings,
         update: { ...DEFAULT_SETTINGS.update, ...(loadedSettings.update ?? {}) },
-      });
+      };
+      settingsRef.current = merged;
+      setSettings(merged);
       loaded.current = true;
     });
   }, []);
@@ -48,11 +54,25 @@ export function useSettings(): SettingsApi {
   // persist changes (debounced); skip until the initial load lands
   useEffect(() => {
     if (!loaded.current) return;
+    dirtyRef.current = true;
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
-      SaveSettings(settingsModel.Settings.createFrom(settings));
+      saveTimer.current = null;
+      dirtyRef.current = false;
+      void SaveSettings(settingsModel.Settings.createFrom(settingsRef.current));
     }, SAVE_MS);
   }, [settings]);
+
+  const flushSave = useCallback(async () => {
+    if (!loaded.current) return;
+    if (saveTimer.current) {
+      window.clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+    }
+    if (!dirtyRef.current) return;
+    dirtyRef.current = false;
+    await SaveSettings(settingsModel.Settings.createFrom(settingsRef.current)).catch(() => {});
+  }, []);
 
   const setTheme = useCallback((theme: ThemeChoice) =>
     setSettings(s => ({ ...s, theme })), []);
@@ -77,6 +97,6 @@ export function useSettings(): SettingsApi {
 
   return {
     settings, setSettings, setTheme, toggleTheme, setDir, setLayout, setAccent,
-    patchAppearance, patchApi, patchAi, setAiBehavior, patchUpdate,
+    patchAppearance, patchApi, patchAi, setAiBehavior, patchUpdate, flushSave,
   };
 }

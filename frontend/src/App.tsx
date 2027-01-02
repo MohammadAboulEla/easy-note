@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ConfirmQuit } from '../wailsjs/go/main/App';
+import { AckBeforeClose, ConfirmQuit } from '../wailsjs/go/main/App';
 import { EventsOn, Quit } from '../wailsjs/runtime/runtime';
 import { useSettings } from './state/useSettings';
 import { isActionableUpdate, useUpdater } from './state/useUpdater';
+import { extractErrorMessage } from './state/useDocuments';
 import { Note, VaultDir, isDocDirty, useWorkspace } from './state/useWorkspace';
 import { TitleBar } from './components/TitleBar';
 import { MenuBar } from './components/MenuBar';
 import { EditorStats, SaveStatus, StatusBar } from './components/StatusBar';
 import { Sidebar } from './components/Sidebar';
 import { RailList } from './components/RailList';
-import { Editor, EditorHandle } from './components/Editor';
+import { Editor, EditorHandle, ViewMode } from './components/Editor';
 import { SettingsDialog } from './components/SettingsDialog';
 import { AboutDialog } from './components/AboutDialog';
 import { UpdateDialog } from './components/UpdateDialog';
@@ -33,10 +34,13 @@ function App() {
   const editorRef = useRef<EditorHandle>(null);
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
+  const [editorView, setEditorView] = useState<ViewMode>('preview');
+  const [splitPct, setSplitPct] = useState(50);
   const [modal, setModal] = useState<'settings' | 'about' | 'update' | 'guide' | 'needFolder' | 'manageVaults' | 'newVault' | null>(null);
   const [stats, setStats] = useState<EditorStats>(ZERO_STATS);
   const [quitQueue, setQuitQueue] = useState<Note[]>([]);
   const [quitError, setQuitError] = useState<string | null>(null);
+  const [updateInstallError, setUpdateInstallError] = useState('');
   const [toast, setToast] = useState<string | null>(null);
   const [addToVaultTarget, setAddToVaultTarget] = useState<Note | null>(null);
   const [vaultDirs, setVaultDirs] = useState<VaultDir[]>([]);
@@ -92,19 +96,29 @@ function App() {
     void Promise.all([
       wsRef.current.ensureLoaded(note.id),
       wsRef.current.listVaultDirs(),
-    ]).then(([, dirs]) => {
+    ]).then(([loadedNote, dirs]) => {
+      const doc = wsRef.current.docs[note.id];
+      if (!loadedNote && !doc?.loaded) {
+        setQuitError(doc?.error || `Could not read “${note.title || 'Untitled'}” before adding to vault.`);
+        return;
+      }
       setVaultDirs(dirs);
       setAddToVaultTarget(note);
+    }).catch(err => {
+      setQuitError(extractErrorMessage(err));
     });
   }, []);
 
-  // Handle app close intercepted by Go's OnBeforeClose: save all dirty vault
-  // files, then prompt for any dirty quick-open files before ConfirmQuit().
+  // Handle app close intercepted by Go's OnBeforeClose: acknowledge receipt,
+  // flush debounced settings and dirty vault files, then prompt for any dirty
+  // quick-open files before ConfirmQuit().
   useEffect(() => {
     return EventsOn('app:before-close', () => {
+      void AckBeforeClose();
       if (closingRef.current) return;
       closingRef.current = true;
       void (async () => {
+        await settingsApi.flushSave();
         const results = await wsRef.current.saveAllVault();
         const failed = results.find(r => r.status === 'conflict' || r.status === 'error');
         if (failed) {
@@ -122,7 +136,7 @@ function App() {
         setQuitQueue(dirtyQuick);
       })();
     });
-  }, []);
+  }, [settingsApi.flushSave]);
 
   const cancelQuit = useCallback(() => {
     setQuitQueue([]);
@@ -131,15 +145,18 @@ function App() {
   }, []);
 
   const triggerUpdateInstall = useCallback(async () => {
+    setUpdateInstallError('');
     try {
+      await settingsApi.flushSave();
       await updater.installUpdate();
     } catch (err) {
       pendingInstallRef.current = false;
       closingRef.current = false;
+      setUpdateInstallError(extractErrorMessage(err));
       setModal('update');
       throw err;
     }
-  }, [updater]);
+  }, [settingsApi.flushSave, updater]);
 
   const handleInstallUpdate = useCallback(async () => {
     if (closingRef.current) return;
@@ -186,14 +203,27 @@ function App() {
     }
   }, [triggerUpdateInstall]);
 
+  const hasBlockingDialog =
+    modal !== null
+    || quitQueue.length > 0
+    || ws.vaultCandidates.length > 1
+    || addToVaultTarget !== null
+    || ws.conflict !== null
+    || Boolean(ws.openError || quitError);
+  const hasBlockingDialogRef = useRef(hasBlockingDialog);
+  hasBlockingDialogRef.current = hasBlockingDialog;
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey)) return;
-      if (e.key === 's') { e.preventDefault(); void wsRef.current.saveActive(); }
-      else if (e.key === 'n') { e.preventDefault(); newNote(); }
-      else if (e.key === 'o') { e.preventDefault(); void wsRef.current.openFile(); }
-      else if (e.key === 'q') { e.preventDefault(); Quit(); }
-      else if (e.key === '\\') { e.preventDefault(); setSidebarCollapsed(c => !c); }
+      const k = e.key.toLowerCase();
+      if (k === 'q') { e.preventDefault(); Quit(); return; }
+      if (hasBlockingDialogRef.current) return;
+      if (k === 's') { e.preventDefault(); void wsRef.current.saveActive(); }
+      else if (k === 'n') { e.preventDefault(); newNote(); }
+      else if (k === 'o') { e.preventDefault(); void wsRef.current.openFile(); }
+      else if (k === ',') { e.preventDefault(); setModal('settings'); }
+      else if (k === '\\') { e.preventDefault(); setSidebarCollapsed(c => !c); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -203,7 +233,7 @@ function App() {
   const activeDoc = ws.activeDoc;
   const activeDirty = isDocDirty(activeDoc ?? undefined);
   const canAddActiveToVault = Boolean(active && ws.isQuickOpen(active));
-  const saveStatus: SaveStatus | undefined = !active || !activeDoc
+  const saveStatus: SaveStatus | undefined = !active || !activeDoc || !activeDoc.loaded
     ? undefined
     : activeDoc.saving
       ? 'saving'
@@ -229,11 +259,20 @@ function App() {
       onStats={setStats}
       focus={focusMode}
       behavior={settings.ai}
+      view={editorView}
+      onViewChange={setEditorView}
+      splitPct={splitPct}
+      onSplitPctChange={setSplitPct}
     />
   ) : (
     <div className="editor">
       <div className="editor-empty">
-        {!ws.loaded || (active && !activeDoc?.loaded) ? 'Loading…'
+        {active && !activeDoc?.loaded && activeDoc?.error ? (
+          <div className="editor-err-box">
+            <p>Could not open “{active.title || 'Untitled'}”: {activeDoc.error}</p>
+            <button type="button" onClick={() => void ws.ensureLoaded(active.id)}>Retry</button>
+          </div>
+        ) : !ws.loaded || (active && !activeDoc?.loaded) ? 'Loading…'
           : ws.folders.length === 0
             ? 'No vault yet. Create or open a vault folder to start adding notes.'
             : 'No note selected. Create one with “New Note”.'}
@@ -335,7 +374,8 @@ function App() {
       {modal === 'update' ? (
         <UpdateDialog
           status={updater.status}
-          onClose={() => setModal(null)}
+          installError={updateInstallError}
+          onClose={() => { setUpdateInstallError(''); setModal(null); }}
           onDownload={updater.downloadUpdate}
           onCancelDownload={updater.cancelDownload}
           onInstall={handleInstallUpdate}
@@ -392,7 +432,7 @@ function App() {
       {ws.vaultCandidates.length > 1 ? (
         <VaultPickerDialog
           candidates={ws.vaultCandidates}
-          onSelect={dir => ws.selectVault(dir)}
+          onSelect={dir => ws.selectVault(dir, { rethrow: true })}
         />
       ) : null}
 

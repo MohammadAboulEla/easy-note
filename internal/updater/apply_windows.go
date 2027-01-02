@@ -95,7 +95,10 @@ func ApplyUpdate(pid int, targetDir, stageDir, fromVersion string, relaunch bool
 		return fmt.Errorf("missing target or stage directory")
 	}
 	if pid > 0 {
-		waitForPID(pid, 15*time.Second)
+		if err := waitForPID(pid, 15*time.Second); err != nil {
+			writeUpdateError(targetDir, fmt.Sprintf("previous EasyNote instance did not exit in time: %v", err))
+			return err
+		}
 		// Allow Windows file handles and Wails SingleInstanceLock to settle.
 		time.Sleep(350 * time.Millisecond)
 	}
@@ -117,7 +120,7 @@ func ApplyUpdate(pid int, targetDir, stageDir, fromVersion string, relaunch bool
 	}); err != nil {
 		writeUpdateError(targetDir, fmt.Sprintf("read staged files: %v", err))
 		if relaunch {
-			_ = launchDetached(filepath.Join(targetDir, "EasyNote.exe"), nil)
+			_ = launchAppVisible(filepath.Join(targetDir, "EasyNote.exe"), nil)
 		}
 		return err
 	}
@@ -133,7 +136,7 @@ func ApplyUpdate(pid int, targetDir, stageDir, fromVersion string, relaunch bool
 		}
 		writeUpdateError(targetDir, cause.Error())
 		if relaunch {
-			_ = launchDetached(filepath.Join(targetDir, "EasyNote.exe"), nil)
+			_ = launchAppVisible(filepath.Join(targetDir, "EasyNote.exe"), nil)
 		}
 		return cause
 	}
@@ -169,7 +172,7 @@ func ApplyUpdate(pid int, targetDir, stageDir, fromVersion string, relaunch bool
 		if strings.TrimSpace(fromVersion) != "" {
 			launchArgs = []string{"--updated-from=" + strings.TrimSpace(fromVersion)}
 		}
-		if err := launchDetached(filepath.Join(targetDir, "EasyNote.exe"), launchArgs); err != nil {
+		if err := launchAppVisible(filepath.Join(targetDir, "EasyNote.exe"), launchArgs); err != nil {
 			writeUpdateError(targetDir, fmt.Sprintf("relaunch updated EasyNote: %v", err))
 			return err
 		}
@@ -179,26 +182,45 @@ func ApplyUpdate(pid int, targetDir, stageDir, fromVersion string, relaunch bool
 
 // LaunchHelper starts the isolated updater executable detached and without a console window.
 func LaunchHelper(helperExe string, args []string) error {
-	return launchDetached(helperExe, args)
+	return launchHelperDetached(helperExe, args)
 }
 
-func launchDetached(exe string, args []string) error {
+func launchHelperDetached(exe string, args []string) error {
 	cmd := exec.Command(exe, args...)
 	cmd.Dir = filepath.Dir(exe)
 	cmd.SysProcAttr = &windows.SysProcAttr{
 		HideWindow:    true,
+		CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.DETACHED_PROCESS | windows.CREATE_NO_WINDOW,
+	}
+	return cmd.Start()
+}
+
+// launchAppVisible relaunches the GUI application without HideWindow so Windows
+// honors Wails's initial ShowWindow(SW_SHOW) call.
+func launchAppVisible(exe string, args []string) error {
+	cmd := exec.Command(exe, args...)
+	cmd.Dir = filepath.Dir(exe)
+	cmd.SysProcAttr = &windows.SysProcAttr{
 		CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.DETACHED_PROCESS,
 	}
 	return cmd.Start()
 }
 
-func waitForPID(pid int, timeout time.Duration) {
+func waitForPID(pid int, timeout time.Duration) error {
 	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
 	if err != nil {
-		return
+		// Process already exited.
+		return nil
 	}
 	defer windows.CloseHandle(h)
-	_, _ = windows.WaitForSingleObject(h, uint32(timeout.Milliseconds()))
+	event, err := windows.WaitForSingleObject(h, uint32(timeout.Milliseconds()))
+	if err != nil {
+		return err
+	}
+	if event != windows.WAIT_OBJECT_0 {
+		return fmt.Errorf("timed out waiting for process %d to exit", pid)
+	}
+	return nil
 }
 
 func renameWithRetry(src, dst string) error {

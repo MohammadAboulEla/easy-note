@@ -176,3 +176,16 @@ func TestConflictDetectionAndResolution(t *testing.T) {
 		t.Fatalf("follow-up Write: %v", err)
 	}
 }
+
+func TestSanitizeFilenameReservedAndLength(t *testing.T) {
+	if got := SanitizeFilename("CON"); got != "CON_" {
+		t.Fatalf("SanitizeFilename(CON) = %q, want CON_", got)
+	}
+	if got := SanitizeFilename("nul.txt"); got != "nul.txt_" {
+		t.Fatalf("SanitizeFilename(nul.txt) = %q, want nul.txt_", got)
+	}
+	long := strings.Repeat("a", 300)
+	if got := len([]rune(SanitizeFilename(long))); got != maxFilenameRunes {
+		t.Fatalf("SanitizeFilename(long) len = %d, want %d", got, maxFilenameRunes)
+	}
+}

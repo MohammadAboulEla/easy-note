@@ -64,7 +64,7 @@ export interface WorkspaceApi {
   openFile: () => Promise<void>;
   openFilePath: (path: string) => Promise<void>;
   clearRecentFiles: () => Promise<void>;
-  selectVault: (dir: string) => Promise<void>;
+  selectVault: (dir: string, opts?: { rethrow?: boolean }) => Promise<void>;
   removeRecentVault: (dir: string) => Promise<void>;
   listVaultDirs: () => Promise<VaultDir[]>;
   addToVault: (sourceId: string, destDir: string, move: boolean) => Promise<Note>;
@@ -88,6 +88,8 @@ export function useWorkspace(): WorkspaceApi {
   rawNotesRef.current = rawNotes;
   const activeIdRef = useRef<string | null>(null);
   activeIdRef.current = activeId;
+  const vaultPathRef = useRef('');
+  vaultPathRef.current = vaultPath;
 
   const onNoteSaved = useCallback((id: string, updated: Note) => {
     setRawNotes(prev => prev.map(n => (n.id === id
@@ -122,6 +124,7 @@ export function useWorkspace(): WorkspaceApi {
     reloadDoc,
     discardDoc,
     dropDoc,
+    waitPendingSave,
   } = docsApi;
 
   const notes = useMemo(() => rawNotes.map(n => {
@@ -132,23 +135,46 @@ export function useWorkspace(): WorkspaceApi {
 
   const reload = useCallback(async (selectId?: string) => {
     const ws = await GetWorkspace();
-    const nextNotes = ws.notes ?? [];
+    const prevVault = vaultPathRef.current;
+    const nextVault = ws.vaultPath ?? '';
+    const sameVault = prevVault.toLowerCase() === nextVault.toLowerCase();
+    const nextNotes = [...(ws.notes ?? [])];
+
+    // Preserve dirty notes that vanished from disk while staying in the same vault
+    // (e.g. external delete/rename) and surface a conflict so the user can restore
+    // them via Overwrite instead of silently losing unsaved edits.
+    const missingDirty: Note[] = [];
+    if (sameVault) {
+      const nextIds = new Set(nextNotes.map(n => n.id));
+      for (const prevNote of rawNotesRef.current) {
+        if (!nextIds.has(prevNote.id) && isDirty(prevNote.id)) {
+          nextNotes.push(prevNote);
+          missingDirty.push(prevNote);
+        }
+      }
+    }
+
     setFolders(ws.folders ?? []);
-    setVaultPath(ws.vaultPath ?? '');
+    vaultPathRef.current = nextVault;
+    setVaultPath(nextVault);
     setRecentFiles(ws.recentFiles ?? []);
     setRecentVaults(ws.recentVaults ?? []);
     setVaultCandidates(ws.vaultCandidates ?? []);
     rawNotesRef.current = nextNotes;
     setRawNotes(nextNotes);
     syncNotes(nextNotes);
+    for (const lost of missingDirty) {
+      onConflict(lost.id, lost.title || 'Untitled');
+    }
     if (selectId) setFreshNoteId(null);
     setActiveId(cur => {
       if (selectId && nextNotes.some(n => n.id === selectId)) return selectId;
       if (cur && nextNotes.some(n => n.id === cur)) return cur;
-      return nextNotes[0]?.id ?? null;
+      const welcome = nextNotes.find(n => n.title.toLowerCase() === 'welcome');
+      return welcome?.id ?? nextNotes[0]?.id ?? null;
     });
     setLoaded(true);
-  }, [syncNotes]);
+  }, [isDirty, onConflict, syncNotes]);
 
   // Load the active note's file contents on demand whenever selection changes.
   useEffect(() => {
@@ -161,9 +187,17 @@ export function useWorkspace(): WorkspaceApi {
 
   const openFolder = useCallback(async () => {
     const results = await saveAllVault();
-    if (results.some(r => r.status === 'conflict' || r.status === 'error')) return;
-    const dir = await OpenFolder();
-    if (dir) await reload();
+    const failed = results.find(r => r.status === 'conflict' || r.status === 'error');
+    if (failed) {
+      if (failed.status === 'error') setOpenError(failed.message);
+      return;
+    }
+    try {
+      const dir = await OpenFolder();
+      if (dir) await reload();
+    } catch (err) {
+      setOpenError(extractErrorMessage(err));
+    }
   }, [reload, saveAllVault]);
 
   const openFile = useCallback(async () => {
@@ -190,15 +224,23 @@ export function useWorkspace(): WorkspaceApi {
     setRecentFiles([]);
   }, []);
 
-  const selectVault = useCallback(async (dir: string) => {
+  const selectVault = useCallback(async (dir: string, opts?: { rethrow?: boolean }) => {
     const results = await saveAllVault();
-    if (results.some(r => r.status === 'conflict' || r.status === 'error')) return;
+    const failed = results.find(r => r.status === 'conflict' || r.status === 'error');
+    if (failed) {
+      if (failed.status === 'error') setOpenError(failed.message);
+      if (opts?.rethrow) throw new Error(failed.status === 'error' ? failed.message : 'Resolve file conflicts before switching vaults');
+      return;
+    }
     try {
       await SelectVault(dir);
       await reload();
     } catch (err) {
-      setOpenError(extractErrorMessage(err));
+      if (!opts?.rethrow) {
+        setOpenError(extractErrorMessage(err));
+      }
       await reload();
+      if (opts?.rethrow) throw err;
     }
   }, [reload, saveAllVault]);
 
@@ -222,8 +264,10 @@ export function useWorkspace(): WorkspaceApi {
       await loadDoc(sourceId);
       doc = getDoc(sourceId);
     }
-    const srcNote = rawNotesRef.current.find(n => n.id === sourceId);
-    const body = doc?.draft ?? srcNote?.body ?? '';
+    if (!doc || !doc.loaded) {
+      throw new Error(doc?.error || 'Could not load file contents before adding to vault');
+    }
+    const body = doc.draft;
     const created = await AddToVault(vault.AddToVaultRequest.createFrom({
       sourceId,
       destDir,
@@ -244,19 +288,31 @@ export function useWorkspace(): WorkspaceApi {
   const select = useCallback((id: string) => { setFreshNoteId(null); setActiveId(id); }, []);
 
   const newNote = useCallback(async (folderId = '') => {
-    const n = await CreateNote(folderId, 'Untitled');
-    rawNotesRef.current = [...rawNotesRef.current, n];
-    setRawNotes(prev => [...prev, n]);
-    registerNote(n);
-    setFreshNoteId(n.id);
-    setActiveId(n.id);
+    try {
+      const n = await CreateNote(folderId, 'Untitled');
+      rawNotesRef.current = [...rawNotesRef.current, n];
+      setRawNotes(prev => [...prev, n]);
+      registerNote(n);
+      setFreshNoteId(n.id);
+      setActiveId(n.id);
+    } catch (err) {
+      setOpenError(extractErrorMessage(err));
+    }
   }, [registerNote]);
 
   const newFolder = useCallback(async (name = 'EasyNote') => {
     const results = await saveAllVault();
-    if (results.some(r => r.status === 'conflict' || r.status === 'error')) return;
-    const id = await NewFolderOnDisk(name);
-    if (id) await reload();
+    const failed = results.find(r => r.status === 'conflict' || r.status === 'error');
+    if (failed) {
+      if (failed.status === 'error') setOpenError(failed.message);
+      return;
+    }
+    try {
+      const id = await NewFolderOnDisk(name);
+      if (id) await reload();
+    } catch (err) {
+      setOpenError(extractErrorMessage(err));
+    }
   }, [reload, saveAllVault]);
 
   const newSubfolder = useCallback(async (parentFolderId: string, name = 'New Folder') => {
@@ -289,20 +345,33 @@ export function useWorkspace(): WorkspaceApi {
   }, [isDirty, renameDoc, reload, save]);
 
   const removeNote = useCallback(async (id: string) => {
-    dropDoc(id);
-    await DeleteNote(id);
-    const remaining = rawNotesRef.current.filter(n => n.id !== id);
-    rawNotesRef.current = remaining;
-    setRawNotes(remaining);
-    setActiveId(cur => (cur === id ? remaining[0]?.id ?? null : cur));
-  }, [dropDoc]);
+    try {
+      await waitPendingSave(id);
+      await DeleteNote(id);
+      dropDoc(id);
+      const remaining = rawNotesRef.current.filter(n => n.id !== id);
+      rawNotesRef.current = remaining;
+      setRawNotes(remaining);
+      setActiveId(cur => (cur === id ? remaining[0]?.id ?? null : cur));
+    } catch (err) {
+      setOpenError(extractErrorMessage(err));
+    }
+  }, [dropDoc, waitPendingSave]);
 
   const removeFolder = useCallback(async (id: string) => {
     // Detach the vault root after flushing any dirty vault notes.
     const results = await saveAllVault();
-    if (results.some(r => r.status === 'conflict' || r.status === 'error')) return;
-    await CloseLink(id);
-    await reload();
+    const failed = results.find(r => r.status === 'conflict' || r.status === 'error');
+    if (failed) {
+      if (failed.status === 'error') setOpenError(failed.message);
+      return;
+    }
+    try {
+      await CloseLink(id);
+      await reload();
+    } catch (err) {
+      setOpenError(extractErrorMessage(err));
+    }
   }, [saveAllVault, reload]);
 
   const moveNote = useCallback(async (id: string, targetFolderId: string) => {
@@ -311,11 +380,18 @@ export function useWorkspace(): WorkspaceApi {
     if (!cur || cur.folderId === targetFolderId) return;
     if (isDirty(id)) {
       const outcome = await save(id);
-      if (outcome.status === 'conflict' || outcome.status === 'error') return;
+      if (outcome.status === 'conflict' || outcome.status === 'error') {
+        if (outcome.status === 'error') setOpenError(outcome.message);
+        return;
+      }
     }
-    dropDoc(id);
-    const moved = await MoveNote(id, targetFolderId);
-    await reload(moved.id);
+    try {
+      const moved = await MoveNote(id, targetFolderId);
+      dropDoc(id);
+      await reload(moved.id);
+    } catch (err) {
+      setOpenError(extractErrorMessage(err));
+    }
   }, [dropDoc, isDirty, save, reload]);
 
   const saveActive = useCallback(async (): Promise<SaveOutcome | null> => {
@@ -325,9 +401,15 @@ export function useWorkspace(): WorkspaceApi {
   }, [save]);
 
   const reloadNote = useCallback(async (id: string) => {
-    await reloadDoc(id);
-    setConflict(cur => (cur?.id === id ? null : cur));
-  }, [reloadDoc]);
+    try {
+      await reloadDoc(id);
+      setConflict(cur => (cur?.id === id ? null : cur));
+    } catch (err) {
+      setConflict(cur => (cur?.id === id ? null : cur));
+      setOpenError(extractErrorMessage(err));
+      await reload();
+    }
+  }, [reload, reloadDoc]);
 
   const dirtyQuickOpenNotes = useCallback((): Note[] => {
     return rawNotesRef.current.filter(n => isQuickOpenNote(n) && isDirty(n.id));
@@ -352,7 +434,7 @@ export function useWorkspace(): WorkspaceApi {
         const note = rawNotesRef.current.find(n => n.id === id);
         onConflict(id, note?.title || 'Untitled');
       } else {
-        void reloadDoc(id);
+        void reloadDoc(id).catch(err => setOpenError(extractErrorMessage(err)));
       }
     });
     void (async () => {

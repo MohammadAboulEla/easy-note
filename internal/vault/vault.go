@@ -151,14 +151,16 @@ func (s *Service) SelectVault(dir string) error {
 	return nil
 }
 
-// SetVault updates VaultPath, clears pending candidates, and promotes any open
-// quick-open files that live inside the new vault.
+// SetVault updates VaultPath, clears pending candidates, prunes stale cached
+// metadata from the previous vault, and promotes any open quick-open files
+// that live inside the new vault.
 func (s *Service) SetVault(abs string) {
 	s.mu.Lock()
 	s.vaultCandidates = nil
 	s.mu.Unlock()
 	s.settings.SetVaultPath(abs)
 	s.session.PruneInside(abs)
+	s.docs.ClearExcept(s.session.List())
 }
 
 // RemoveRecentVault removes an inactive vault directory from RecentVaults.
@@ -466,6 +468,13 @@ func (s *Service) MoveNote(noteID, targetFolderID string) (Note, error) {
 	if !ok || srcPath == "" {
 		return Note{}, errors.New("note is not a file on disk")
 	}
+	srcInfo, err := os.Stat(srcPath)
+	if err != nil {
+		return Note{}, err
+	}
+	if srcInfo.IsDir() {
+		return Note{}, errors.New("cannot move a directory as a note")
+	}
 	dstDir, ok := FolderDir(targetFolderID)
 	if !ok || dstDir == "" {
 		return Note{}, errors.New("target folder is not a directory on disk")
@@ -484,7 +493,17 @@ func (s *Service) MoveNote(noteID, targetFolderID string) (Note, error) {
 	}
 	dst := document.UniqueFilePath(dstDir, base, ext)
 	if err := os.Rename(srcPath, dst); err != nil {
-		return Note{}, err
+		// Fall back to atomic copy + remove for cross-volume moves on Windows.
+		raw, rerr := os.ReadFile(srcPath)
+		if rerr != nil {
+			return Note{}, err
+		}
+		if werr := document.AtomicWriteFile(dst, raw); werr != nil {
+			return Note{}, werr
+		}
+		if rmErr := os.Remove(srcPath); rmErr != nil && !os.IsNotExist(rmErr) {
+			return Note{}, fmt.Errorf("copied to destination, but could not remove original: %w", rmErr)
+		}
 	}
 	s.docs.Rename(srcPath, dst)
 	s.session.Close(srcPath)
@@ -498,6 +517,15 @@ func (s *Service) DeleteNote(id string) error {
 	if !ok || path == "" {
 		return errors.New("not a linked note")
 	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		return errors.New("cannot delete a directory as a note")
+	}
+	unlock := s.docs.LockPath(path)
+	defer unlock()
 	if err := MoveToTrash(path); err != nil {
 		return err
 	}
@@ -550,16 +578,39 @@ func (s *Service) OpenFile(raw, wd string) (string, error) {
 	}
 
 	vaultPath := s.settings.VaultPath()
-	if vaultPath != "" {
+	if vaultPath != "" && document.IsMarkdown(target) {
 		vaultAbs, err := filepath.Abs(vaultPath)
 		if err != nil {
 			vaultAbs = vaultPath
 		}
-		if document.IsPathInsideDir(target, vaultAbs) {
-			return NoteID(target), nil
+		vaultResolved := vaultAbs
+		if vr, err := filepath.EvalSymlinks(vaultAbs); err == nil {
+			if vrAbs, err := filepath.Abs(vr); err == nil {
+				vaultResolved = vrAbs
+			}
 		}
-		if resolved != "" && document.IsPathInsideDir(resolved, vaultAbs) {
-			return NoteID(resolved), nil
+		inVaultRel := func(file, root string) (string, bool) {
+			if !document.IsPathInsideDir(file, root) {
+				return "", false
+			}
+			rel, rerr := filepath.Rel(root, file)
+			if rerr != nil {
+				return "", false
+			}
+			for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
+				if strings.HasPrefix(seg, ".") {
+					return "", false
+				}
+			}
+			return rel, true
+		}
+		if rel, ok := inVaultRel(target, vaultAbs); ok {
+			return NoteID(filepath.Join(vaultAbs, rel)), nil
+		}
+		if resolved != "" {
+			if rel, ok := inVaultRel(resolved, vaultResolved); ok {
+				return NoteID(filepath.Join(vaultAbs, rel)), nil
+			}
 		}
 	}
 
