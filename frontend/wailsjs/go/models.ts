@@ -183,6 +183,24 @@ export namespace settings {
 	        this.lineSpacing = source["lineSpacing"];
 	    }
 	}
+	export class UpdateSettings {
+	    autoCheck: boolean;
+	    skippedVersion?: string;
+	    lastCheckedAt?: string;
+	    etag?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new UpdateSettings(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.autoCheck = source["autoCheck"];
+	        this.skippedVersion = source["skippedVersion"];
+	        this.lastCheckedAt = source["lastCheckedAt"];
+	        this.etag = source["etag"];
+	    }
+	}
 	export class Settings {
 	    theme: string;
 	    dir: string;
@@ -193,6 +211,7 @@ export namespace settings {
 	    appearance: Appearance;
 	    api: ApiConfig;
 	    ai: AiBehavior;
+	    update: UpdateSettings;
 	
 	    static createFrom(source: any = {}) {
 	        return new Settings(source);
@@ -209,6 +228,7 @@ export namespace settings {
 	        this.appearance = this.convertValues(source["appearance"], Appearance);
 	        this.api = this.convertValues(source["api"], ApiConfig);
 	        this.ai = this.convertValues(source["ai"], AiBehavior);
+	        this.update = this.convertValues(source["update"], UpdateSettings);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -228,6 +248,59 @@ export namespace settings {
 		    }
 		    return a;
 		}
+	}
+
+}
+
+export namespace updater {
+	
+	export class Status {
+	    state: string;
+	    currentVersion: string;
+	    latestVersion: string;
+	    tagName: string;
+	    releaseName: string;
+	    releaseNotes: string;
+	    releaseUrl: string;
+	    publishedAt: string;
+	    assetName: string;
+	    assetUrl: string;
+	    assetSize: number;
+	    assetSha256: string;
+	    progress: number;
+	    downloadedBytes: number;
+	    totalBytes: number;
+	    lastCheckedAt: string;
+	    writable: boolean;
+	    error: string;
+	    updatedFrom: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Status(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.state = source["state"];
+	        this.currentVersion = source["currentVersion"];
+	        this.latestVersion = source["latestVersion"];
+	        this.tagName = source["tagName"];
+	        this.releaseName = source["releaseName"];
+	        this.releaseNotes = source["releaseNotes"];
+	        this.releaseUrl = source["releaseUrl"];
+	        this.publishedAt = source["publishedAt"];
+	        this.assetName = source["assetName"];
+	        this.assetUrl = source["assetUrl"];
+	        this.assetSize = source["assetSize"];
+	        this.assetSha256 = source["assetSha256"];
+	        this.progress = source["progress"];
+	        this.downloadedBytes = source["downloadedBytes"];
+	        this.totalBytes = source["totalBytes"];
+	        this.lastCheckedAt = source["lastCheckedAt"];
+	        this.writable = source["writable"];
+	        this.error = source["error"];
+	        this.updatedFrom = source["updatedFrom"];
+	    }
 	}
 
 }

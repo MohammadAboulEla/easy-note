@@ -47,7 +47,7 @@ func TestAppVersionMatchesWailsJSON(t *testing.T) {
 	if got.Version != cfg.Info.ProductVersion {
 		t.Fatalf("AppVersion().Version = %q, want %q", got.Version, cfg.Info.ProductVersion)
 	}
-	if got.Version != "1.1.0" {
-		t.Fatalf("AppVersion().Version = %q, want 1.1.0", got.Version)
+	if got.Version != "1.2.0" {
+		t.Fatalf("AppVersion().Version = %q, want 1.2.0", got.Version)
 	}
 }

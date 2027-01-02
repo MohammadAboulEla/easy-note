@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -15,6 +16,7 @@ import (
 	"memo/internal/document"
 	"memo/internal/session"
 	"memo/internal/settings"
+	"memo/internal/updater"
 	"memo/internal/vault"
 )
 
@@ -26,13 +28,20 @@ type secondInstanceLaunch struct {
 //go:embed wails.json
 var wailsConfigJSON []byte
 
-const appBuild = "241"
+const appBuild = "242"
+
+// overrideVersion can be injected at build time via -ldflags "-X main.overrideVersion=x.y.z"
+// for temporary test builds without modifying wails.json.
+var overrideVersion string
 
 var appVersion = readAppVersion()
 
 // readAppVersion parses info.productVersion from the embedded wails.json so
 // the About dialog and Windows executable metadata share one source of truth.
 func readAppVersion() string {
+	if v := strings.TrimSpace(overrideVersion); v != "" {
+		return strings.TrimPrefix(v, "v")
+	}
 	var cfg struct {
 		Info struct {
 			ProductVersion string `json:"productVersion"`
@@ -63,7 +72,11 @@ type App struct {
 	vault    *vault.Service
 	watcher  *vault.Watcher
 	ai       *ai.Client
+	updater  *updater.Manager
 
+	updatedFrom    string
+	updateStop     chan struct{}
+	updateStopOnce sync.Once
 	started        bool
 	allowQuit      bool
 	pendingNoteID  string
@@ -154,9 +167,13 @@ func (a *App) startup(ctx context.Context) {
 	a.mu.Unlock()
 
 	a.syncWatcher()
+	a.initUpdater(ctx)
 }
 
 func (a *App) shutdown(_ context.Context) {
+	if a.updateStop != nil {
+		a.updateStopOnce.Do(func() { close(a.updateStop) })
+	}
 	if a.watcher != nil {
 		a.watcher.Close()
 	}

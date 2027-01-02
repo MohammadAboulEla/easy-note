@@ -14,6 +14,14 @@ export function CancelTweak(arg1) {
   return window['go']['main']['App']['CancelTweak'](arg1);
 }
 
+export function CancelUpdateDownload() {
+  return window['go']['main']['App']['CancelUpdateDownload']();
+}
+
+export function CheckForUpdates(arg1) {
+  return window['go']['main']['App']['CheckForUpdates'](arg1);
+}
+
 export function ClearRecentFiles() {
   return window['go']['main']['App']['ClearRecentFiles']();
 }
@@ -38,6 +46,10 @@ export function DeleteNote(arg1) {
   return window['go']['main']['App']['DeleteNote'](arg1);
 }
 
+export function DownloadUpdate() {
+  return window['go']['main']['App']['DownloadUpdate']();
+}
+
 export function ForceUpdateNote(arg1) {
   return window['go']['main']['App']['ForceUpdateNote'](arg1);
 }
@@ -50,12 +62,20 @@ export function GetSettings() {
   return window['go']['main']['App']['GetSettings']();
 }
 
+export function GetUpdateStatus() {
+  return window['go']['main']['App']['GetUpdateStatus']();
+}
+
 export function GetVaultCandidates() {
   return window['go']['main']['App']['GetVaultCandidates']();
 }
 
 export function GetWorkspace() {
   return window['go']['main']['App']['GetWorkspace']();
+}
+
+export function InstallUpdate() {
+  return window['go']['main']['App']['InstallUpdate']();
 }
 
 export function ListVaultDirs() {
@@ -80,6 +100,10 @@ export function OpenFilePath(arg1) {
 
 export function OpenFolder() {
   return window['go']['main']['App']['OpenFolder']();
+}
+
+export function OpenReleasePage(arg1) {
+  return window['go']['main']['App']['OpenReleasePage'](arg1);
 }
 
 export function ReadNote(arg1) {
@@ -108,6 +132,10 @@ export function SaveSettings(arg1) {
 
 export function SelectVault(arg1) {
   return window['go']['main']['App']['SelectVault'](arg1);
+}
+
+export function SkipUpdateVersion(arg1) {
+  return window['go']['main']['App']['SkipUpdateVersion'](arg1);
 }
 
 export function TestConnection(arg1) {

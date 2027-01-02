@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ConfirmQuit } from '../wailsjs/go/main/App';
 import { EventsOn, Quit } from '../wailsjs/runtime/runtime';
 import { useSettings } from './state/useSettings';
+import { isActionableUpdate, useUpdater } from './state/useUpdater';
 import { Note, VaultDir, isDocDirty, useWorkspace } from './state/useWorkspace';
 import { TitleBar } from './components/TitleBar';
 import { MenuBar } from './components/MenuBar';
@@ -11,6 +12,7 @@ import { RailList } from './components/RailList';
 import { Editor, EditorHandle } from './components/Editor';
 import { SettingsDialog } from './components/SettingsDialog';
 import { AboutDialog } from './components/AboutDialog';
+import { UpdateDialog } from './components/UpdateDialog';
 import { GuideDialog } from './components/GuideDialog';
 import { ChoiceDialog } from './components/ChoiceDialog';
 import { AddToVaultDialog } from './components/AddToVaultDialog';
@@ -24,19 +26,46 @@ const ZERO_STATS: EditorStats = { words: 0, ln: 1, col: 1 };
 function App() {
   const settingsApi = useSettings();
   const { settings } = settingsApi;
+  const updater = useUpdater();
   const ws = useWorkspace();
   const wsRef = useRef(ws);
   wsRef.current = ws;
   const editorRef = useRef<EditorHandle>(null);
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
-  const [modal, setModal] = useState<'settings' | 'about' | 'guide' | 'needFolder' | 'manageVaults' | 'newVault' | null>(null);
+  const [modal, setModal] = useState<'settings' | 'about' | 'update' | 'guide' | 'needFolder' | 'manageVaults' | 'newVault' | null>(null);
   const [stats, setStats] = useState<EditorStats>(ZERO_STATS);
   const [quitQueue, setQuitQueue] = useState<Note[]>([]);
   const [quitError, setQuitError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
   const [addToVaultTarget, setAddToVaultTarget] = useState<Note | null>(null);
   const [vaultDirs, setVaultDirs] = useState<VaultDir[]>([]);
   const closingRef = useRef(false);
+  const pendingInstallRef = useRef(false);
+  const updatedToastShownRef = useRef(false);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((msg: string, ms = 4000) => {
+    setToast(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, ms);
+  }, []);
+
+  useEffect(() => () => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+  }, []);
+
+  // Show a one-time confirmation toast after relaunching into an updated version.
+  useEffect(() => {
+    const from = updater.status.updatedFrom;
+    if (!from || updatedToastShownRef.current) return;
+    updatedToastShownRef.current = true;
+    const ver = updater.status.currentVersion;
+    showToast(ver ? `Updated to v${ver} ✓` : 'EasyNote updated ✓', 4500);
+  }, [updater.status.updatedFrom, updater.status.currentVersion, showToast]);
 
   // Every note lives as a real .md file inside a vault folder on disk. If no
   // vault exists yet, prompt the user to create or open one first.
@@ -97,17 +126,65 @@ function App() {
 
   const cancelQuit = useCallback(() => {
     setQuitQueue([]);
+    pendingInstallRef.current = false;
     closingRef.current = false;
   }, []);
+
+  const triggerUpdateInstall = useCallback(async () => {
+    try {
+      await updater.installUpdate();
+    } catch (err) {
+      pendingInstallRef.current = false;
+      closingRef.current = false;
+      setModal('update');
+      throw err;
+    }
+  }, [updater]);
+
+  const handleInstallUpdate = useCallback(async () => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    const results = await wsRef.current.saveAllVault();
+    const failed = results.find(r => r.status === 'conflict' || r.status === 'error');
+    if (failed) {
+      closingRef.current = false;
+      if (failed.status === 'error') {
+        setQuitError(`Could not save before updating: ${failed.message}`);
+      }
+      return;
+    }
+    const dirtyQuick = wsRef.current.dirtyQuickOpenNotes();
+    if (dirtyQuick.length > 0) {
+      pendingInstallRef.current = true;
+      setModal(null);
+      setQuitQueue(dirtyQuick);
+      return;
+    }
+    await triggerUpdateInstall();
+  }, [triggerUpdateInstall]);
+
+  const handleCheckUpdatesFromMenu = useCallback(async () => {
+    const st = await updater.checkForUpdates(true);
+    if (isActionableUpdate(st.state) || st.state === 'error') {
+      setModal('update');
+    } else if (st.state === 'up_to_date') {
+      showToast(st.currentVersion ? `EasyNote is up to date (v${st.currentVersion})` : 'EasyNote is up to date', 3500);
+    }
+  }, [updater, showToast]);
 
   const advanceQuitQueue = useCallback((rest: Note[]) => {
     if (rest.length === 0) {
       setQuitQueue([]);
-      void ConfirmQuit();
+      if (pendingInstallRef.current) {
+        pendingInstallRef.current = false;
+        void triggerUpdateInstall().catch(() => {});
+      } else {
+        void ConfirmQuit();
+      }
     } else {
       setQuitQueue(rest);
     }
-  }, []);
+  }, [triggerUpdateInstall]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -169,7 +246,12 @@ function App() {
 
   return (
     <div className={`app${focusMode ? ' focus' : ''}`}>
-      <TitleBar title={active ? `EasyNote — ${active.title}.md` : 'EasyNote'} dirty={activeDirty} />
+      <TitleBar
+        title={active ? `EasyNote — ${active.title}.md` : 'EasyNote'}
+        dirty={activeDirty}
+        updateStatus={updater.status}
+        onOpenUpdate={() => setModal('update')}
+      />
 
       {focusMode ? null : (
         <MenuBar
@@ -192,6 +274,7 @@ function App() {
           onToggleSidebar={() => setSidebarCollapsed(c => !c)}
           onSettings={() => setModal('settings')}
           onAbout={() => setModal('about')}
+          onCheckUpdates={() => void handleCheckUpdatesFromMenu()}
           onGuide={() => setModal('guide')}
           onInsert={k => editorRef.current?.format(k)}
           onUndo={() => editorRef.current?.undo()}
@@ -239,7 +322,27 @@ function App() {
       />
 
       {modal === 'settings' ? <SettingsDialog api={settingsApi} onClose={() => setModal(null)} /> : null}
-      {modal === 'about' ? <AboutDialog onClose={() => setModal(null)} /> : null}
+      {modal === 'about' ? (
+        <AboutDialog
+          onClose={() => setModal(null)}
+          updateStatus={updater.status}
+          autoCheckUpdates={settings.update?.autoCheck !== false}
+          onCheckUpdates={() => void updater.checkForUpdates(true)}
+          onOpenUpdate={() => setModal('update')}
+          onToggleAutoCheck={enabled => settingsApi.patchUpdate({ autoCheck: enabled })}
+        />
+      ) : null}
+      {modal === 'update' ? (
+        <UpdateDialog
+          status={updater.status}
+          onClose={() => setModal(null)}
+          onDownload={updater.downloadUpdate}
+          onCancelDownload={updater.cancelDownload}
+          onInstall={handleInstallUpdate}
+          onSkip={updater.skipVersion}
+          onOpenGithub={updater.openReleasePage}
+        />
+      ) : null}
       {modal === 'guide' ? <GuideDialog onClose={() => setModal(null)} /> : null}
       {modal === 'needFolder' ? (
         <div className="modal-scrim" onMouseDown={() => setModal(null)}>
@@ -363,6 +466,7 @@ function App() {
                 void ws.saveNote(target.id).then(outcome => {
                   if (outcome.status === 'conflict' || outcome.status === 'error') {
                     setQuitQueue([]);
+                    pendingInstallRef.current = false;
                     closingRef.current = false;
                     if (outcome.status === 'error') {
                       setQuitError(`Could not save “${target.title || 'Untitled'}.md”: ${outcome.message}`);
@@ -399,6 +503,7 @@ function App() {
           ]}
         />
       ) : null}
+      {toast ? <div className="app-toast" role="status">{toast}</div> : null}
     </div>
   );
 }

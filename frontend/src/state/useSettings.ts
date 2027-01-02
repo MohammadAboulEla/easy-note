@@ -2,7 +2,7 @@
 // loads them from the Go backend on mount, and persists changes (debounced).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  AiBehavior, Appearance, DEFAULT_SETTINGS, Dir, LayoutMode, Settings, ThemeChoice, applySettings,
+  AiBehavior, Appearance, DEFAULT_SETTINGS, Dir, LayoutMode, Settings, ThemeChoice, UpdateSettings, applySettings,
 } from './settings';
 import { GetSettings, SaveSettings } from '../../wailsjs/go/main/App';
 import { settings as settingsModel } from '../../wailsjs/go/models';
@@ -21,6 +21,7 @@ export interface SettingsApi {
   patchApi: (patch: Partial<Settings['api']>) => void;
   patchAi: (patch: Partial<AiBehavior>) => void;
   setAiBehavior: (ai: AiBehavior) => void;
+  patchUpdate: (patch: Partial<UpdateSettings>) => void;
 }
 
 export function useSettings(): SettingsApi {
@@ -34,7 +35,12 @@ export function useSettings(): SettingsApi {
   // load persisted settings from Go on mount
   useEffect(() => {
     GetSettings().then(s => {
-      setSettings(s as unknown as Settings);
+      const loadedSettings = s as unknown as Settings;
+      setSettings({
+        ...DEFAULT_SETTINGS,
+        ...loadedSettings,
+        update: { ...DEFAULT_SETTINGS.update, ...(loadedSettings.update ?? {}) },
+      });
       loaded.current = true;
     });
   }, []);
@@ -66,9 +72,11 @@ export function useSettings(): SettingsApi {
     setSettings(s => ({ ...s, ai: { ...s.ai, ...patch } })), []);
   const setAiBehavior = useCallback((ai: AiBehavior) =>
     setSettings(s => ({ ...s, ai })), []);
+  const patchUpdate = useCallback((patch: Partial<UpdateSettings>) =>
+    setSettings(s => ({ ...s, update: { ...s.update, ...patch } })), []);
 
   return {
     settings, setSettings, setTheme, toggleTheme, setDir, setLayout, setAccent,
-    patchAppearance, patchApi, patchAi, setAiBehavior,
+    patchAppearance, patchApi, patchAi, setAiBehavior, patchUpdate,
   };
 }

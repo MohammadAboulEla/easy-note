@@ -66,17 +66,26 @@ type AiBehavior struct {
 	Commands         []AiCommand `json:"commands"`
 }
 
+// UpdateSettings configures automatic GitHub release checks and skipped versions.
+type UpdateSettings struct {
+	AutoCheck      bool   `json:"autoCheck"`
+	SkippedVersion string `json:"skippedVersion,omitempty"`
+	LastCheckedAt  string `json:"lastCheckedAt,omitempty"`
+	ETag           string `json:"etag,omitempty"`
+}
+
 // Settings is the full persisted preference set.
 type Settings struct {
-	Theme       string     `json:"theme"`  // light | dark | system
-	Dir         string     `json:"dir"`    // ltr | rtl
-	Layout      string     `json:"layout"` // classic | three-pane | focus
-	VaultPath    string     `json:"vaultPath"`
-	RecentFiles  []string   `json:"recentFiles"`
-	RecentVaults []string   `json:"recentVaults"`
-	Appearance  Appearance `json:"appearance"`
-	API         ApiConfig  `json:"api"`
-	AI          AiBehavior `json:"ai"`
+	Theme        string         `json:"theme"`  // light | dark | system
+	Dir          string         `json:"dir"`    // ltr | rtl
+	Layout       string         `json:"layout"` // classic | three-pane | focus
+	VaultPath    string         `json:"vaultPath"`
+	RecentFiles  []string       `json:"recentFiles"`
+	RecentVaults []string       `json:"recentVaults"`
+	Appearance   Appearance     `json:"appearance"`
+	API          ApiConfig      `json:"api"`
+	AI           AiBehavior     `json:"ai"`
+	Update       UpdateSettings `json:"update"`
 }
 
 // Default returns the default EasyNote settings.
@@ -130,6 +139,9 @@ func Default() Settings {
 				{ID: "translate", Label: "Translate", Instruction: "Translate this text to English."},
 				{ID: "grammar", Label: "Fix grammar", Instruction: "grammar"},
 			},
+		},
+		Update: UpdateSettings{
+			AutoCheck: true,
 		},
 	}
 }
@@ -222,16 +234,49 @@ func (s *Store) Get() Settings {
 }
 
 // Save replaces user preferences while preserving backend-managed VaultPath,
-// RecentFiles, and RecentVaults so debounced UI saves cannot clobber them.
+// RecentFiles, RecentVaults, and update metadata so debounced UI saves cannot clobber them.
 func (s *Store) Save(in Settings) Settings {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	in.VaultPath = s.current.VaultPath
 	in.RecentFiles = append([]string{}, s.current.RecentFiles...)
 	in.RecentVaults = append([]string{}, s.current.RecentVaults...)
+	in.Update.LastCheckedAt = s.current.Update.LastCheckedAt
+	in.Update.ETag = s.current.Update.ETag
+	in.Update.SkippedVersion = s.current.Update.SkippedVersion
 	s.current = in
 	s.persistLocked()
 	return s.current
+}
+
+// Update returns a copy of the persisted update settings.
+func (s *Store) Update() UpdateSettings {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.current.Update
+}
+
+// SetUpdateMeta persists the last-check timestamp and GitHub ETag if changed.
+func (s *Store) SetUpdateMeta(lastCheckedAt, etag string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.current.Update.LastCheckedAt == lastCheckedAt && s.current.Update.ETag == etag {
+		return
+	}
+	s.current.Update.LastCheckedAt = lastCheckedAt
+	s.current.Update.ETag = etag
+	s.persistLocked()
+}
+
+// SetSkippedVersion records a release version to suppress silent update notifications for.
+func (s *Store) SetSkippedVersion(version string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.current.Update.SkippedVersion == version {
+		return
+	}
+	s.current.Update.SkippedVersion = version
+	s.persistLocked()
 }
 
 // VaultPath returns the configured vault root directory.

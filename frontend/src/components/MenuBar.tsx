@@ -22,6 +22,7 @@ export interface MenuBarProps {
   onToggleSidebar?: () => void;
   onSettings?: () => void;
   onAbout?: () => void;
+  onCheckUpdates?: () => void;
   onInsert?: (kind: InsertKind) => void;
   onUndo?: () => void;
   onRedo?: () => void;
@@ -191,6 +192,7 @@ export function MenuBar(props: MenuBarProps) {
 
       {menu('help', 'Help', <>
         <Item label="Markdown Guide" onClick={run(props.onGuide)} />
+        <Item label="Check for Updates…" onClick={run(props.onCheckUpdates)} />
         <Sep />
         <Item label="About EasyNote" onClick={run(props.onAbout)} />
       </>)}

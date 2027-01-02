@@ -51,6 +51,13 @@ export interface AiBehavior {
   commands: AiCommand[];     // custom reusable actions → overlay chips
 }
 
+export interface UpdateSettings {
+  autoCheck: boolean;
+  skippedVersion?: string;
+  lastCheckedAt?: string;
+  etag?: string;
+}
+
 export interface Settings {
   theme: ThemeChoice;
   dir: Dir;
@@ -61,6 +68,7 @@ export interface Settings {
   appearance: Appearance;
   api: ApiConfig;
   ai: AiBehavior;
+  update: UpdateSettings;
 }
 
 // Seed commands mirror today's hardcoded overlay chips so behavior is unchanged
@@ -188,6 +196,9 @@ export const DEFAULT_SETTINGS: Settings = {
     envVar: 'OPENAI_API_KEY',
   },
   ai: DEFAULT_AI_BEHAVIOR,
+  update: {
+    autoCheck: true,
+  },
 };
 
 /** Resolve a font-family stack, honoring a custom system font name. */
